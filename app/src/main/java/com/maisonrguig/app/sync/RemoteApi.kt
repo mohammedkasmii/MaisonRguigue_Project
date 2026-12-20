@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /*
- * App-owned view of the shared backend (supabase/migrations/*_command_api.sql). The Supabase SDK
+ * App-owned view of the shared backend (the command_api migration in supabase/migrations). The Supabase SDK
  * stays behind this interface so tests can use an in-memory server and the SDK can be upgraded.
  */
 interface RemoteApi : CommandGateway {
