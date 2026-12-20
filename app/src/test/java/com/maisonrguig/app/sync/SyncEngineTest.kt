@@ -83,9 +83,11 @@ class SyncEngineTest {
             assertEquals(SyncStatus.SYNCED, restarted.store.observeOrders().first().single().syncStatus)
             assertNull(restarted.db.syncStateDao().get()!!.lastProblem)
 
+            // Enrollment already downloads existing records; later passes add nothing new.
             val b = enrolled(FILE_B, tabletB)
-            assertEquals(1, b.engine.syncOnce().received)
+            assertTrue(b.engine.syncOnce().completed)
             assertEquals(0, b.engine.syncOnce().received)
+            assertEquals(1, b.store.observeOrders().first().size)
 
             val onB = b.store.observeOrders().first().single()
             assertEquals(saved.reference, onB.reference)
