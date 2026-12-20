@@ -30,8 +30,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,7 +105,6 @@ private fun MainContent(viewModel: HomeViewModel, tabletCode: String, isSaving: 
     val passages by viewModel.passageRequests.collectAsStateWithLifecycle()
     val orderFeedback by viewModel.orderFeedback.collectAsStateWithLifecycle()
     val passageFeedback by viewModel.passageFeedback.collectAsStateWithLifecycle()
-    var mode by rememberSaveable { mutableStateOf(FormMode.ORDER) }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("Maison Rguig · Tablette $tabletCode", style = MaterialTheme.typography.headlineSmall)
@@ -116,19 +115,45 @@ private fun MainContent(viewModel: HomeViewModel, tabletCode: String, isSaving: 
         )
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeButton("Commande client", selected = mode == FormMode.ORDER) { mode = FormMode.ORDER }
-                    ModeButton("Production passage", selected = mode == FormMode.PASSAGE) { mode = FormMode.PASSAGE }
-                }
-                Spacer(Modifier.height(12.dp))
-                when (mode) {
-                    FormMode.ORDER -> OrderForm(isSaving = isSaving, feedback = orderFeedback, onSave = viewModel::saveOrder)
-                    FormMode.PASSAGE ->
-                        PassageForm(isSaving = isSaving, feedback = passageFeedback, onSave = viewModel::savePassageRequest)
-                }
-            }
+            FormsPane(
+                isSaving = isSaving,
+                orderFeedback = orderFeedback,
+                passageFeedback = passageFeedback,
+                onSaveOrder = viewModel::saveOrder,
+                onSavePassage = viewModel::savePassageRequest,
+                modifier = Modifier.weight(1f),
+            )
             RecordsPane(orders = orders, passages = passages, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * Order and passage forms behind a mode switch. Both unsaved drafts survive rotation
+ * (rememberSaveable) and switching modes (the hidden form's state stays in a SaveableStateHolder).
+ */
+@Composable
+internal fun FormsPane(
+    isSaving: Boolean,
+    orderFeedback: FormFeedback?,
+    passageFeedback: FormFeedback?,
+    onSaveOrder: (OrderDraft, () -> Unit) -> Unit,
+    onSavePassage: (PassageDraft, () -> Unit) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var mode by rememberSaveable { mutableStateOf(FormMode.ORDER) }
+    val formStates = rememberSaveableStateHolder()
+    Column(modifier.verticalScroll(rememberScrollState())) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModeButton("Commande client", selected = mode == FormMode.ORDER) { mode = FormMode.ORDER }
+            ModeButton("Production passage", selected = mode == FormMode.PASSAGE) { mode = FormMode.PASSAGE }
+        }
+        Spacer(Modifier.height(12.dp))
+        formStates.SaveableStateProvider(mode.name) {
+            when (mode) {
+                FormMode.ORDER -> OrderForm(isSaving = isSaving, feedback = orderFeedback, onSave = onSaveOrder)
+                FormMode.PASSAGE -> PassageForm(isSaving = isSaving, feedback = passageFeedback, onSave = onSavePassage)
+            }
         }
     }
 }
@@ -143,8 +168,9 @@ private fun ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun OrderForm(isSaving: Boolean, feedback: FormFeedback?, onSave: (OrderDraft, () -> Unit) -> Unit) {
-    var draft by remember { mutableStateOf(OrderDraft()) }
+internal fun OrderForm(isSaving: Boolean, feedback: FormFeedback?, onSave: (OrderDraft, () -> Unit) -> Unit) {
+    // rememberSaveable keeps the unsaved draft, with every article line, across rotation.
+    var draft by rememberSaveable(stateSaver = OrderDraftSaver) { mutableStateOf(OrderDraft()) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { draft = fictionalOrder() }) { Text("Remplir avec un exemple fictif") }
         Field("Nom complet du client", draft.customerName) { draft = draft.copy(customerName = it) }
@@ -198,8 +224,8 @@ private fun OrderLineFields(line: OrderLineDraft, onChange: (OrderLineDraft) -> 
 }
 
 @Composable
-private fun PassageForm(isSaving: Boolean, feedback: FormFeedback?, onSave: (PassageDraft, () -> Unit) -> Unit) {
-    var draft by remember { mutableStateOf(PassageDraft()) }
+internal fun PassageForm(isSaving: Boolean, feedback: FormFeedback?, onSave: (PassageDraft, () -> Unit) -> Unit) {
+    var draft by rememberSaveable(stateSaver = PassageDraftSaver) { mutableStateOf(PassageDraft()) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Production pour la vitrine : sans client ni prix.", style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = { draft = fictionalPassage() }) { Text("Remplir avec un exemple fictif") }
