@@ -54,7 +54,9 @@ data class ValidOrder(
     val description: String?,
     val lines: List<ValidOrderLine>,
 ) {
-    val totalCentimes: Long = lines.fold(0L) { sum, line -> Math.addExact(sum, line.lineTotalCentimes) }
+    /** The validator checks this sum first, so constructing an order whose total overflows is a programming error. */
+    val totalCentimes: Long =
+        checkNotNull(Amounts.sumOrNull(lines.map { it.lineTotalCentimes })) { "Order total does not fit in a Long" }
 }
 
 data class ValidPassageRequest(
@@ -91,6 +93,9 @@ object DraftValidator {
         val filledLines = draft.lines.filterNot { it.isBlank() }
         if (filledLines.isEmpty()) errors += "Ajoutez au moins un article."
         val lines = filledLines.mapIndexedNotNull { index, line -> validateLine(index + 1, line, errors) }
+        if (errors.isEmpty() && Amounts.sumOrNull(lines.map { it.lineTotalCentimes }) == null) {
+            errors += "Total de la commande trop élevé."
+        }
 
         return if (errors.isEmpty() && date != null && time != null) {
             Validation.Valid(
@@ -112,8 +117,7 @@ object DraftValidator {
         val errors = mutableListOf<String>()
         val article = draft.articleName.trim()
         if (article.isEmpty()) errors += "Article obligatoire."
-        val quantity = Amounts.parseScaled(draft.quantity, Amounts.QUANTITY_SCALE)?.takeIf { it > 0 }
-        if (quantity == null) errors += "Quantité positive obligatoire (3 décimales au plus)."
+        val quantity = parseQuantity(draft.quantity, prefix = "", errors = errors)
         val unit = draft.unit.trim()
         if (unit.isEmpty()) errors += "Unité obligatoire."
         return if (errors.isEmpty() && quantity != null) {
@@ -135,23 +139,56 @@ object DraftValidator {
         val before = errors.size
         val article = line.articleName.trim()
         if (article.isEmpty()) errors += "Ligne $number : article obligatoire."
-        val quantity = Amounts.parseScaled(line.quantity, Amounts.QUANTITY_SCALE)?.takeIf { it > 0 }
-        if (quantity == null) errors += "Ligne $number : quantité positive obligatoire (3 décimales au plus)."
+        val prefix = "Ligne $number : "
+        val quantity = parseQuantity(line.quantity, prefix, errors)
         val unit = line.unit.trim()
-        if (unit.isEmpty()) errors += "Ligne $number : unité obligatoire."
-        val price = Amounts.parseScaled(line.unitPrice, Amounts.CENTIMES_SCALE)
-        if (price == null) errors += "Ligne $number : prix unitaire obligatoire (2 décimales au plus)."
+        if (unit.isEmpty()) errors += "${prefix}unité obligatoire."
+        val price = parsePrice(line.unitPrice, prefix, errors)
         if (errors.size != before || quantity == null || price == null) return null
+        val lineTotal = Amounts.lineTotalCentimesOrNull(price, quantity)
+        if (lineTotal == null) {
+            errors += "${prefix}montant (prix × quantité) trop élevé."
+            return null
+        }
         return ValidOrderLine(
             articleName = article,
             quantityMilli = quantity,
             unit = unit,
             unitPriceCentimes = price,
-            lineTotalCentimes = Amounts.lineTotalCentimes(price, quantity),
+            lineTotalCentimes = lineTotal,
             instructions = line.instructions.trim().ifEmpty { null },
             teamCode = line.teamCode.trim().ifEmpty { null },
         )
     }
+
+    /** [prefix] is "" for the passage form or "Ligne n : " for an order line; messages start in lower case after it. */
+    private fun parseQuantity(input: String, prefix: String, errors: MutableList<String>): Long? {
+        val problem =
+            when (val parsed = Amounts.parse(input, Amounts.QUANTITY_SCALE)) {
+                is ScaledInput.Value -> if (parsed.scaled > 0) return parsed.scaled else "quantité positive obligatoire."
+                ScaledInput.Malformed -> "quantité positive obligatoire."
+                ScaledInput.TooPrecise -> "quantité : 3 décimales au plus."
+                ScaledInput.TooLarge -> "quantité trop élevée."
+            }
+        errors += sentence(prefix, problem)
+        return null
+    }
+
+    private fun parsePrice(input: String, prefix: String, errors: MutableList<String>): Long? {
+        val problem =
+            when (val parsed = Amounts.parse(input, Amounts.CENTIMES_SCALE)) {
+                is ScaledInput.Value -> return parsed.scaled
+                ScaledInput.Malformed -> "prix unitaire obligatoire."
+                ScaledInput.TooPrecise -> "prix unitaire : 2 décimales au plus."
+                ScaledInput.TooLarge -> "prix unitaire trop élevé."
+            }
+        errors += sentence(prefix, problem)
+        return null
+    }
+
+    /** "Ligne 1 : quantité trop élevée." or, without a prefix, "Quantité trop élevée." */
+    private fun sentence(prefix: String, message: String): String =
+        if (prefix.isEmpty()) message.replaceFirstChar { it.uppercaseChar() } else prefix + message
 
     private fun OrderLineDraft.isBlank(): Boolean =
         articleName.isBlank() && quantity.isBlank() && unitPrice.isBlank() && instructions.isBlank()

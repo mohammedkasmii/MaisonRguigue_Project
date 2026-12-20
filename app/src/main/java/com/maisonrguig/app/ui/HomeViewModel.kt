@@ -66,7 +66,8 @@ class HomeViewModel(private val store: LocalRecordStore) : ViewModel() {
 
     /** [onSaved] runs only after the order and its upload command are both stored. */
     fun saveOrder(draft: OrderDraft, onSaved: () -> Unit) {
-        when (val result = DraftValidator.validateOrder(draft)) {
+        when (val result = validateSafely(_orderFeedback) { DraftValidator.validateOrder(draft) }) {
+            null -> Unit
             is Validation.Invalid -> _orderFeedback.value = FormFeedback(isError = true, messages = result.errors)
             is Validation.Valid ->
                 runSave(_orderFeedback) {
@@ -82,7 +83,8 @@ class HomeViewModel(private val store: LocalRecordStore) : ViewModel() {
     }
 
     fun savePassageRequest(draft: PassageDraft, onSaved: () -> Unit) {
-        when (val result = DraftValidator.validatePassage(draft)) {
+        when (val result = validateSafely(_passageFeedback) { DraftValidator.validatePassage(draft) }) {
+            null -> Unit
             is Validation.Invalid -> _passageFeedback.value = FormFeedback(isError = true, messages = result.errors)
             is Validation.Valid ->
                 runSave(_passageFeedback) {
@@ -96,6 +98,22 @@ class HomeViewModel(private val store: LocalRecordStore) : ViewModel() {
                 }
         }
     }
+
+    /**
+     * Validation should report problems as errors, not throw. If it throws anyway, show a French
+     * message instead of crashing the screen.
+     */
+    private inline fun <T> validateSafely(
+        feedback: MutableStateFlow<FormFeedback?>,
+        validate: () -> Validation<T>,
+    ): Validation<T>? =
+        try {
+            validate()
+        } catch (unexpected: RuntimeException) {
+            feedback.value =
+                FormFeedback(isError = true, messages = listOf("Saisie impossible à vérifier : contrôlez les montants et les quantités."))
+            null
+        }
 
     /** Ignores a second tap while a save is running, so one tap gives one record. */
     private fun runSave(feedback: MutableStateFlow<FormFeedback?>, block: suspend () -> Unit) {

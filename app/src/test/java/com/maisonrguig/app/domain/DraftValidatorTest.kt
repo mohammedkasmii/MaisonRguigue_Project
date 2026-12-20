@@ -58,6 +58,54 @@ class DraftValidatorTest {
         assertTrue(errors.any { it.startsWith("Ligne 1 : prix") })
     }
 
+    private fun withLines(vararg lines: OrderLineDraft): OrderDraft = validDraft.copy(lines = lines.toList())
+
+    private fun errorsFor(draft: OrderDraft): List<String> = (DraftValidator.validateOrder(draft) as Validation.Invalid).errors
+
+    @Test
+    fun acceptsThePriceAtTheStorageLimit() {
+        val result = DraftValidator.validateOrder(withLines(OrderLineDraft("Pièce montée", "1", unitPrice = "92233720368547758,07")))
+        assertEquals(Long.MAX_VALUE, (result as Validation.Valid).value.totalCentimes)
+    }
+
+    @Test
+    fun oversizedPriceIsAFrenchErrorNotACrash() {
+        val errors = errorsFor(withLines(OrderLineDraft("Pièce montée", "1", unitPrice = "92233720368547758,08")))
+        assertEquals(listOf("Ligne 1 : prix unitaire trop élevé."), errors)
+    }
+
+    @Test
+    fun oversizedQuantityIsAFrenchErrorNotACrash() {
+        val errors = errorsFor(withLines(OrderLineDraft("Croissant", "9223372036854775,808", unitPrice = "2,50")))
+        assertEquals(listOf("Ligne 1 : quantité trop élevée."), errors)
+    }
+
+    @Test
+    fun tooManyDecimalsGetsItsOwnMessage() {
+        val errors = errorsFor(withLines(OrderLineDraft("Sablés", "1,2345", unit = "kg", unitPrice = "120,505")))
+        assertEquals(listOf("Ligne 1 : quantité : 3 décimales au plus.", "Ligne 1 : prix unitaire : 2 décimales au plus."), errors)
+    }
+
+    @Test
+    fun lineTotalOverflowIsAFrenchError() {
+        // Both values fit on their own; price x quantity does not.
+        val errors = errorsFor(withLines(OrderLineDraft("Pièce montée", "2", unitPrice = "92233720368547758,07")))
+        assertEquals(listOf("Ligne 1 : montant (prix × quantité) trop élevé."), errors)
+    }
+
+    @Test
+    fun orderTotalOverflowIsAFrenchError() {
+        // Each line is 5e18 centimes and fits in a Long; the sum (1e19) does not.
+        val line = OrderLineDraft("Pièce montée", "1", unitPrice = "50000000000000000")
+        assertEquals(listOf("Total de la commande trop élevé."), errorsFor(withLines(line, line)))
+    }
+
+    @Test
+    fun oversizedPassageQuantityIsAFrenchError() {
+        val result = DraftValidator.validatePassage(PassageDraft(articleName = "Croissant", quantity = "1" + "0".repeat(30)))
+        assertEquals(listOf("Quantité trop élevée."), (result as Validation.Invalid).errors)
+    }
+
     @Test
     fun passageNeedsOnlyArticleAndQuantity() {
         val result = DraftValidator.validatePassage(PassageDraft(articleName = "Croissant", quantity = "60"))
