@@ -16,7 +16,7 @@ The public business name appears as "Maison Rguig"; the repository uses "Maison-
 
 ## 2. Confirmed requirements
 
-1. A manager can create a commande containing the customer's full name, telephone number, pickup date and time, and a description.
+1. A manager or caissier can take a commande containing the customer's full name, telephone number, pickup date and time, and a description. The app records which staff member took it.
 2. One commande can contain multiple articles. Each line has an article, quantity, and agreed price. Article-specific instructions should be possible.
 3. A dashboard shows all commandes, today's commandes, upcoming commandes (including tomorrow), and completed/collected commandes.
 4. Staff can manage a catalogue of articles.
@@ -27,7 +27,7 @@ The public business name appears as "Maison Rguig"; the repository uses "Maison-
 9. A commande must be creatable when the internet is unavailable.
 10. The production team responsible for an article should receive a task/alert and report when its work is done.
 11. The bakery may notify the customer when the order is ready for pickup.
-12. Initial roles: **Admin** (the person commissioning and managing this app, who said this role is theirs), **Manager** (orders and dashboard), and **Production team member** (assigned preparation work). Confirm whether the bakery owner also needs an admin account.
+12. Staff roles: **Admin** (the person commissioning and managing the app), **Manager**, **Caissier**, and **Production team member** (employee assigned to a team). Both Manager and Caissier may take orders and assign their articles to teams. Confirm whether the bakery owner also needs an admin account.
 13. During the first-tablet stage, the manager hands production work to the responsible team. A manual or printed handoff during an internet outage is acceptable.
 14. For articles made for shop display and walk-in customers (*passage*), the manager creates a production request by choosing an article and entering its quantity. No customer or price is required. The responsible team receives the request and reports completion.
 15. The planned tablets run Android. Their exact models and Android versions are not yet known.
@@ -37,7 +37,7 @@ The public business name appears as "Maison Rguig"; the repository uses "Maison-
 ### 3.1 Order entry
 
 - Search for an existing customer by telephone number, or create a new customer. Show likely matches to reduce duplicates.
-- Select one or more catalogue articles. A manager can enter an article that is not yet in the catalogue; whether this also creates a catalogue record is an open decision.
+- A manager or caissier selects one or more catalogue articles and can assign each article to a production team. Either role can enter an article that is not yet in the catalogue; whether this also creates a catalogue record is an open decision.
 - For each line, record the article name, quantity, unit, agreed unit price, line total, production team, and instructions. Examples of instructions include cake inscription, flavor, size, decoration, or allergies; which fields deserve structure should be confirmed with staff.
 - Display the order total and any deposit before saving. Store money in integer minor units (centimes), avoiding floating-point totals.
 - Assign a stable UUID and a permanent, human-readable reference when the order is saved locally, including offline. A candidate format is a tablet code plus a durable per-tablet sequence (for example, `A-0147`). Register tablet codes centrally, never reuse one, and give a replacement tablet a new code. The reference must not change after synchronization.
@@ -45,7 +45,7 @@ The public business name appears as "Maison Rguig"; the repository uses "Maison-
 
 ### 3.2 Production workflow
 
-- Each catalogue article has a default responsible team. The manager can override the assignment on an order line.
+- Each catalogue article has a default responsible team. The manager or caissier taking the order can assign or override the team on each order line; later reassignment records the actor, old and new team, time, and reason.
 - Do not assume every article needs an individual production task. Custom articles may need a task for each order line; standard articles may be better shown in a team production sheet grouped by production date. Articles that require no preparation must be supported. Observe the bakery's actual batch and night-shift workflow before selecting this model.
 - Use one production work queue for customer orders and *passage* requests, with each work item carrying its source type. For custom work, a commande with articles for several teams can produce separate work items. Team members see only the work and instructions needed for their team. The way standard articles are aggregated into production sheets remains to be validated with staff.
 - Proposed task states: **à faire → en préparation → terminé**. A manager can reopen or reassign a task, with the change recorded in the audit history.
@@ -57,6 +57,7 @@ The public business name appears as "Maison Rguig"; the repository uses "Maison-
 ### 3.3 Dashboard and search
 
 - Views: all, today, tomorrow/upcoming, ready for pickup, collected, cancelled, and pending synchronization.
+- Opening an order shows its full details: customer and pickup information; every article, quantity, agreed price, instructions and assigned team; production status per article; payments and remaining balance; sync, print and notification status; and a chronological activity history. Production employees see only the details needed for their assigned work.
 - Group orders by **pickup date and time**, with urgent or overdue orders clearly visible. Search by customer name, normalized telephone number, and order reference.
 - Show an order's production progress and payment balance separately. A paid order can still be in preparation, and a ready order can still have an unpaid balance.
 - For the first release, basic filters and CSV export are sufficient. Revenue analytics and accounting reports require separate definitions.
@@ -65,7 +66,7 @@ The public business name appears as "Maison Rguig"; the repository uses "Maison-
 
 - Store each recorded payment as a separate immutable transaction: amount, method (cash/card/other), timestamp, recorder, and optional note/reference. Corrections should be reversals or explicitly audited adjustments rather than silent overwrites.
 - Calculate `balance_due = order_total - sum(valid payments)`. Confirm how refunds, discounts, cancellations, and overpayments should work.
-- Keep a searchable history of customers, orders, status changes, price edits, payment adjustments, and who performed them. Define who may export this data and how long it should be retained.
+- Keep a searchable, append-only activity history for each order. Record who took it, who assigned or reassigned each article, and who changed prices, production status, payments, pickup, printing, or customer notifications. Each event has an actor ID and role, tablet ID, event type, affected record, local action time, server receipt time when synchronized, and relevant before/after values or a reason. An offline event stays queued and retains its original actor and local time after sync. Corrections add new events instead of silently rewriting history. Manager and Admin can inspect the full order history; the Caissier sees the order and payment details needed at the counter; production staff see only their assigned work. Define export rights and retention with the bakery.
 - Ask what the owner means by an audit. A daily payment summary by method and staff member, including deposits for future orders, is a candidate for the first release if cash control is the goal.
 
 ### 3.5 Printing and customer notification
@@ -84,15 +85,22 @@ These requests are separate from customer commandes and do not contribute to ord
 
 ## 4. Roles and access proposal
 
-| Capability | Admin | Manager | Production |
-| --- | --- | --- | --- |
-| Manage users, roles, teams, and settings | Yes | No | No |
-| Manage catalogue and default team assignment | Yes | To confirm | No |
-| Create or edit orders and customer details | Yes | Yes | No |
-| View all orders and dashboard | Yes | Yes | Assigned work only |
-| Record payments and view balances | Yes | Yes | No |
-| Update assigned production tasks | Yes | Yes | Yes |
-| Export customer/payment/audit data | Yes | To confirm | No |
+The home screen and actions depend on the signed-in staff member. A staff member who performs more than one job may be granted more than one role, with every action still attributed to that person. The Admin account belongs to the person managing the app; confirm who at the bakery receives business administration rights after handover.
+
+| Capability | Admin | Manager | Caissier | Production team employee |
+| --- | --- | --- | --- | --- |
+| Manage users, roles, teams, and app settings | Yes | No | No | No |
+| Manage catalogue and default team assignments | Yes | To confirm | No | No |
+| Take orders and assign articles to teams | Yes | Yes | Yes | No |
+| View complete customer orders and operational dashboard | Yes | Yes | Counter orders and payment views | Assigned work only |
+| Reassign work or correct an order | Yes | Yes | To confirm | No |
+| Create *passage* production requests | Yes | Yes | To confirm | No |
+| Start and finish assigned production work | Yes | Yes | No | Yes |
+| Record payments and view balances | Yes | Yes | Yes | No |
+| View full order activity history | Yes | Yes | Counter actions relevant to the order | Assigned work only |
+| Export customer, payment, or audit data | Yes | To confirm | No | No |
+
+The Manager and Caissier both have a fast order-entry route. The Caissier can take an order, set its initial team assignments, record a deposit or later payment, and find an order for collection. Collection and payment are separate actions; a paid order may still be in production. The employee opens a team queue and acknowledges or completes only assigned tasks. Admin and Manager can inspect who took, assigned, changed, and completed an order.
 
 Production APIs and local storage should contain only the work data that production staff need; hiding fields in the UI is insufficient. Each action should be attributable to a staff member and tablet. Because the first tablet may be shared, test a practical staff-switching method; a local PIN is a candidate, but its offline security and audit limits must be understood before selection.
 
@@ -100,14 +108,14 @@ Production APIs and local storage should contain only the work data that product
 
 The exact schema will be designed after workflow validation. Candidate entities:
 
-- `users`, `teams`, `team_memberships`: staff identities, roles, and team membership.
+- `users`, `staff_roles`, `teams`, `team_memberships`: staff identities, one or more roles per person, and production team membership.
 - `customers`: full name, normalized telephone number, optional notes, timestamps.
 - `catalogue_items`: name, category, default price/unit, default production team, active flag; production mode and lead time if staff confirm that these are useful.
-- `orders`: UUID, permanent local display reference, customer reference and contact snapshot, pickup local date, pickup local time, time-zone name, lifecycle state, order notes, creator, timestamps, revision. The local date and time express the promised wall-clock pickup; a derived UTC instant can support reminders, but should not replace those fields.
-- `order_items`: order reference, catalogue reference when applicable, name/price snapshot, decimal quantity and unit, instructions, line total, assigned team; production date if the bakery schedules work separately from pickup.
+- `orders`: UUID, permanent local display reference, customer reference and contact snapshot, pickup local date, pickup local time, time-zone name, lifecycle state, order notes, staff ID of the person who took the order, creating tablet, timestamps, revision. The local date and time express the promised wall-clock pickup; a derived UTC instant can support reminders, but should not replace those fields. The local date and time express the promised wall-clock pickup; a derived UTC instant can support reminders, but should not replace those fields.
+- `order_items`: order reference, catalogue reference when applicable, name/price snapshot, decimal quantity and unit, instructions, line total, assigned team and assigning staff ID; production date if the bakery schedules work separately from pickup.
 - `work_items`: source type (`order_item` or `passage`), source reference, assigned team, work details needed by production, status, acknowledgment, timestamps. This table or its restricted read API must exclude customer phone numbers, order prices, and payments. How standard articles become a batch production sheet remains open.
 - `payments`: order reference, signed amount or adjustment type, method, timestamp, recorder, reference/note.
-- `audit_events`: actor, entity, action, timestamp, and enough before/after detail to explain material changes.
+- `audit_events`: immutable event ID, order or other entity ID, actor staff ID and role, tablet ID, event type, local action time, server receipt time, old/new values or reason where relevant, and command ID for deduplication. The order detail uses these events as a readable timeline. Server-side writes and their audit events are committed together.
 - `customer_notifications`: intended channel, recipient, message type, status, timestamp, initiator.
 - `print_jobs`: document type, order reference, target printer, result/status, attempts, timestamps, and reprint reason where needed.
 - `shop_production_requests` and request lines: article, requested quantity/unit, responsible team, creator, status, and timestamps. They share the team work queue with customer-order work but have no customer or price fields. The exact task schema should follow the observed production workflow.
@@ -169,17 +177,17 @@ Do not choose between these solely from a feature list. Test the actual printer,
 ## 8. Proposed screens
 
 1. Login and tablet sync status.
-2. Manager dashboard with today's, upcoming, ready, and overdue orders.
+2. Role-based home: Manager and Caissier have fast order entry; Manager sees today's, upcoming, ready, overdue, and production counts; Caissier sees orders and balances to collect; production employees see assigned tasks; Admin sees staff, configuration, and audit tools.
 3. Order list with filters and search.
 4. New/edit order form with customer lookup, multiple article lines, total, deposit, and pickup time.
-5. Order detail with production progress, payment history, print, and customer notification actions.
+5. Full order detail with customer and pickup information, every article and team assignment, production progress, payment balance and history, print and customer notification status, and a chronological actor-attributed activity timeline. Actions are shown only to authorized roles.
 6. Team work queue and task detail with start/finish actions.
 7. Catalogue and default team assignments.
 8. Customer history and audit/export views (permissions limited by role).
 9. Admin staff/team settings.
 10. Shop production request form and list, labeled *passage*, with progress visible to the manager and responsible team.
 
-Tablet UI should prioritize large touch targets, fast order entry, a legible production queue, and obvious offline/sync indicators. The working UI language is French; confirm whether Arabic is needed.
+Tablet UI should prioritize large touch targets, fast order entry, a legible production queue, and obvious offline/sync indicators. The supplied visual references suggest a calm beige/white/brown palette and large action cards; use them as visual direction, not as a requirement for a serverless app. Show only the actions relevant to the signed-in role rather than every feature on one screen. The working UI language is French; confirm whether Arabic is needed.
 
 ## 9. Delivery sequence and acceptance checks
 
@@ -202,12 +210,12 @@ Tablet UI should prioritize large touch targets, fast order entry, a legible pro
 
 Minimum scenarios to demonstrate before launch:
 
-1. A manager creates an order with multiple articles for different teams; each team sees only its assigned work.
+1. A manager and a caissier can each take an order with multiple articles for different teams; each team sees only its assigned work. The order detail identifies who took the order and assigned each article.
 2. The order becomes ready only after every active task is finished; it can then be collected.
 3. A partial cash deposit plus a later card payment produces the correct balance and audit entries.
 4. Tablet A creates an order offline, restarts, reconnects, and syncs exactly once; tablet B then sees it.
 5. Failed sync and conflicting changes are visible and recoverable; no order disappears silently.
-6. Role restrictions prevent production staff from viewing payments or exporting customer records.
+6. Role restrictions prevent production staff from viewing payments or exporting customer records. Manager and Admin can inspect the full actor-attributed order history; the Caissier can record payments and see the counter details needed for collection.
 7. The actual printer produces the agreed ticket with readable accents and correct line/total values.
 8. Historical orders retain their agreed prices after a catalogue price change.
 9. A failed print does not lose an order; its job remains visible and can be retried without confusing a reprint with the original.
@@ -218,6 +226,8 @@ Minimum scenarios to demonstrate before launch:
 14. A deactivated staff member cannot perform a new server action with an otherwise valid session. Production access to customer and payment data is denied through direct API calls as well as in the UI.
 15. The real tablet displays pickup dates correctly with current `Africa/Casablanca` rules, including orders near midnight.
 16. A previously signed-in tablet remains usable for permitted local work throughout a long outage and reconnects without silently losing its queued commands; a staff member deactivated while it was offline cannot submit new commands after reconnection.
+17. A caissier takes an order and assigns two articles to different teams. The order detail shows the person who took it and each assignment; after a reassignment, both the old and new team remain visible in the chronological activity history.
+18. On a shared tablet, actions by two different signed-in staff members remain attributed to the correct person and tablet after synchronization. Manager and Admin can review the full timeline, while a production employee cannot fetch customer, price, or payment history.
 
 ## 10. Open decisions for the bakery
 
@@ -236,7 +246,7 @@ Minimum scenarios to demonstrate before launch:
 8. Should the catalogue have fixed prices, suggested prices, or prices always entered per order?
 9. Which dashboard figures and audit exports does the owner actually need?
 10. Should staff notify customers by SMS, WhatsApp, phone call, or another method? Should messages be manual or automatic?
-11. Which staff roles may manage the catalogue, see all customer details, and export records?
+11. Can the Caissier reassign work or edit an order after saving, create *passage* requests, or mark an order collected? Which staff roles may manage the catalogue, see all customer details, and export records?
 12. Is French enough for the UI and printed ticket, or is Arabic also required?
 13. What does "audit" mean to the owner: cash reconciliation, staff accountability, order history, or something else?
 14. The user said they will be Admin. Does the bakery owner need a separate admin account, and who will manage access after handover?
