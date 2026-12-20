@@ -2,6 +2,7 @@ package com.maisonrguig.app
 
 import android.app.Application
 import com.maisonrguig.app.data.LocalRecordStore
+import com.maisonrguig.app.data.PreferencesUnlockAttemptStore
 import com.maisonrguig.app.data.StaffSession
 import com.maisonrguig.app.data.local.AppDatabase
 import com.maisonrguig.app.sync.PreferencesSessionManager
@@ -16,7 +17,7 @@ class MaisonRguigApplication : Application() {
 
     val localRecordStore: LocalRecordStore by lazy { LocalRecordStore(database) }
 
-    val staffSession: StaffSession by lazy { StaffSession(database.directoryDao()) }
+    val staffSession: StaffSession by lazy { StaffSession(database.directoryDao(), PreferencesUnlockAttemptStore(this)) }
 
     /** Null when this build has no backend address (see README "Connect the app to a backend"). */
     val remoteApi: RemoteApi? by lazy {

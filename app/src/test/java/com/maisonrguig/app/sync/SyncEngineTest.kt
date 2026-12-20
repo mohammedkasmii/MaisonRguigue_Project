@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.maisonrguig.app.data.LocalRecordStore
+import com.maisonrguig.app.data.MemoryUnlockAttemptStore
 import com.maisonrguig.app.data.StaffSession
 import com.maisonrguig.app.data.TabletCodeMismatchException
 import com.maisonrguig.app.data.TestFixtures
@@ -200,7 +201,8 @@ class SyncEngineTest {
     fun staffUnlockWithTheDownloadedDirectory() =
         runBlocking {
             val a = enrolled(FILE_A, tabletA)
-            val session = StaffSession(a.db.directoryDao(), TestFixtures.fixedClock)
+            val attempts = MemoryUnlockAttemptStore()
+            val session = StaffSession(a.db.directoryDao(), attempts, TestFixtures.fixedClock)
 
             assertTrue(session.unlock(FakeBackend.CAISSIER, "9999") is UnlockResult.Refused)
             assertNull(session.current.value)
@@ -218,6 +220,10 @@ class SyncEngineTest {
             assertTrue(locked.message.contains("Trop d'essais"))
             // Even the right PIN waits until the pause ends.
             assertTrue(session.unlock(FakeBackend.MANAGER, FakeBackend.PIN) is UnlockResult.Refused)
+            // Restarting the app does not reset the pause, and it applies only to that person.
+            val afterRestart = StaffSession(a.db.directoryDao(), attempts, TestFixtures.fixedClock)
+            assertTrue(afterRestart.unlock(FakeBackend.MANAGER, FakeBackend.PIN) is UnlockResult.Refused)
+            assertTrue(afterRestart.unlock(FakeBackend.CAISSIER, FakeBackend.PIN) is UnlockResult.Unlocked)
         }
 
     private companion object {
