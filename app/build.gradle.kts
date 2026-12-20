@@ -56,6 +56,10 @@ android {
                     "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED",
                     "--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
                 )
+                // Print each test result so CI logs show what ran.
+                it.testLogging {
+                    events("passed", "skipped", "failed")
+                }
             }
         }
     }
