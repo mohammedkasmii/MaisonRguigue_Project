@@ -9,7 +9,13 @@ plugins {
 android {
     // Package name is provisional: confirm branding (PROJECT_PLAN.md §1) before the first pilot install.
     namespace = "com.maisonrguig.app"
-    compileSdk = 37
+    // Compose 1.13 (BOM 2026.12.00) requires compiling against API 37.1 or later.
+    compileSdk {
+        version =
+            release(37) {
+                minorApiLevel = 1
+            }
+    }
 
     defaultConfig {
         applicationId = "com.maisonrguig.app"

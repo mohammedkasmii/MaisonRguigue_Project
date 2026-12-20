@@ -6,7 +6,7 @@ The reviewed product scope, architecture proposal, open questions, and acceptanc
 
 ## Build and test
 
-Requirements: Android Studio (current stable) or JDK 17+ with the Android SDK, including the API 37 platform. The Gradle wrapper (9.9.4) downloads Gradle itself.
+Requirements: Android Studio (current stable) or JDK 17+ with the Android SDK, including the API 37.1 platform. The Gradle wrapper (9.9.4) downloads Gradle itself.
 
 ```sh
 ./gradlew :app:testDebugUnitTest   # unit + Robolectric tests, no device needed
