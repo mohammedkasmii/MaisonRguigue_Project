@@ -4,6 +4,20 @@ Internal Android tablet app for bakery customer orders and shop production reque
 
 The reviewed product scope, architecture proposal, open questions, and acceptance checks are in [PROJECT_PLAN.md](PROJECT_PLAN.md). The planned client stack is Kotlin, Jetpack Compose, Room, and WorkManager; the shared backend is Supabase PostgreSQL. Printer integration remains dependent on testing the actual hardware.
 
+## Build and test
+
+Requirements: Android Studio (current stable) or JDK 17+ with the Android SDK, including the API 37.1 platform. The Gradle wrapper (9.9.4) downloads Gradle itself.
+
+```sh
+./gradlew :app:testDebugUnitTest   # unit + Robolectric tests, no device needed
+./gradlew :app:assembleDebug       # APK in app/build/outputs/apk/debug/
+./gradlew :app:installDebug        # install on a connected tablet or emulator (minimum Android 8.0, API 26)
+```
+
+On first launch the app asks for a **tablet code** (for example `A`). It prefixes every local reference (`A-0001`, `A-P0001`) and cannot be changed later. Use fictional data only.
+
+Room writes the database schema to `app/schemas/` during the build; commit it so later migrations can be tested.
+
 ## Development workflow
 
 - Claude Code implements the app in focused changes on feature branches.

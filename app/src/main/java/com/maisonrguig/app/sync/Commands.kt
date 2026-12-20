@@ -1,0 +1,113 @@
+package com.maisonrguig.app.sync
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.security.MessageDigest
+
+/** Command types queued in the local outbox. The server will expose one idempotent entry point per type. */
+object CommandTypes {
+    const val CREATE_ORDER = "CREATE_ORDER"
+    const val CREATE_PASSAGE_REQUEST = "CREATE_PASSAGE_REQUEST"
+}
+
+object AggregateTypes {
+    const val ORDER = "order"
+    const val PASSAGE_REQUEST = "passage_request"
+}
+
+/** Lifecycle of one outbox row. Rows are never deleted on rejection (PROJECT_PLAN.md §6 "needs attention"). */
+enum class OutboxStatus {
+    PENDING,
+    IN_FLIGHT,
+    ACCEPTED,
+    REJECTED,
+}
+
+/** What staff see next to a record. */
+enum class SyncStatus {
+    /** Saved on this tablet only; other tablets and the backup do not have it yet. */
+    LOCAL_PENDING,
+    SYNCING,
+    SYNCED,
+    NEEDS_ATTENTION,
+
+    /** Defensive: a record without its upload command. Should never happen because both are saved atomically. */
+    MISSING_COMMAND,
+    ;
+
+    companion object {
+        fun fromOutboxStatus(status: String?): SyncStatus =
+            when (status) {
+                null -> MISSING_COMMAND
+                OutboxStatus.PENDING.name -> LOCAL_PENDING
+                OutboxStatus.IN_FLIGHT.name -> SYNCING
+                OutboxStatus.ACCEPTED.name -> SYNCED
+                OutboxStatus.REJECTED.name -> NEEDS_ATTENTION
+                else -> NEEDS_ATTENTION
+            }
+    }
+}
+
+@Serializable
+data class OrderLinePayloadV1(
+    val lineId: String,
+    val lineNumber: Int,
+    val articleName: String,
+    val quantityMilli: Long,
+    val unit: String,
+    val unitPriceCentimes: Long,
+    val lineTotalCentimes: Long,
+    val instructions: String?,
+    val teamCode: String?,
+)
+
+@Serializable
+data class CreateOrderPayloadV1(
+    val schemaVersion: Int = 1,
+    val orderId: String,
+    val reference: String,
+    val tabletCode: String,
+    val customerName: String,
+    val customerPhone: String,
+    val pickupLocalDate: String,
+    val pickupLocalTime: String,
+    val pickupTimeZone: String,
+    val description: String?,
+    val totalCentimes: Long,
+    val createdAtEpochMs: Long,
+    val lines: List<OrderLinePayloadV1>,
+)
+
+/** Passage requests carry no customer or price fields (PROJECT_PLAN.md §3.6). */
+@Serializable
+data class CreatePassagePayloadV1(
+    val schemaVersion: Int = 1,
+    val requestId: String,
+    val reference: String,
+    val tabletCode: String,
+    val articleName: String,
+    val quantityMilli: Long,
+    val unit: String,
+    val teamCode: String?,
+    val note: String?,
+    val createdAtEpochMs: Long,
+)
+
+object CommandJson {
+    private val json = Json { encodeDefaults = true }
+
+    fun encode(payload: CreateOrderPayloadV1): String = json.encodeToString(CreateOrderPayloadV1.serializer(), payload)
+
+    fun encode(payload: CreatePassagePayloadV1): String = json.encodeToString(CreatePassagePayloadV1.serializer(), payload)
+
+    fun decodeOrder(payloadJson: String): CreateOrderPayloadV1 = json.decodeFromString(CreateOrderPayloadV1.serializer(), payloadJson)
+
+    fun decodePassage(payloadJson: String): CreatePassagePayloadV1 =
+        json.decodeFromString(CreatePassagePayloadV1.serializer(), payloadJson)
+
+    /** Hash of the exact payload bytes; the server stores it to reject a reused command ID with changed content. */
+    fun sha256Hex(payloadJson: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(payloadJson.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte) }
+}
