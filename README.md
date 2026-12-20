@@ -29,6 +29,7 @@ supabase start                                              # local stack; appli
 supabase test db                                            # pgTAP tests in supabase/tests/database
 python3 supabase/scripts/dev_tablets.py smoke-test          # end-to-end check through Auth and the REST API
 python3 supabase/scripts/dev_tablets.py enroll A counter    # create a development tablet account; prints its sign-in details
+python3 supabase/scripts/dev_tablets.py hash-pin            # hash a staff PIN (6 to 12 digits) for admin_upsert_staff
 supabase db reset                                           # rebuild the local database from the migrations
 ```
 
@@ -42,15 +43,19 @@ supabase db reset                                           # rebuild the local 
 - The order, its lines, its production work items, and its audit events are written in one transaction. Audit events and processed commands cannot be updated or deleted.
 - Counter tablets download orders, *passage* requests, and work items. Production tablets download only their teams' work items, which contain no customer, price, or payment data.
 
-### Staff identity on shared tablets (decision to confirm)
+### Staff identity on shared tablets (offline pilot)
 
-Each tablet signs in with its own Supabase Auth account. Staff switch on the tablet with a PIN, which works offline, and every command names the person who acted. The server re-checks that person's role and active status for every command, so a person deactivated while a tablet was offline cannot upload new work.
+Decision for the offline pilot: shared tablets with staff PINs. Each tablet signs in with its own Supabase Auth account. Staff switch on the tablet with a PIN, which works offline, and every command names the person who acted.
+
+**What the server can and cannot prove:** the server authenticates the **tablet**. The **person** named in a command, and so in the audit trail, is *reported by that authenticated tablet*. The server does not verify it independently. The server does check that the reported person exists, is active, holds the permission, and may use that tablet. So a person deactivated while a tablet was offline cannot upload new work. Every audit event stores `actor_attribution = 'tablet_reported'`, and the columns that name a person carry the same description. Screens and reports must present these names as "recorded on tablet X as Y", not as proof of who acted.
 
 Limits of this design:
 
-- The server trusts the enrolled tablet to say who acted. Someone who can extract an enrolled tablet's session (for example, on a rooted device) could attribute actions to another person. Device lock and Android storage encryption are the main protection.
-- Tablets need PIN hashes (PBKDF2-SHA256) to check PINs offline. A tablet receives hashes only for active staff who may sign in on it. Short PINs can be guessed from a copied database, so use at least six digits in production.
-- Alternative: give each staff member their own Auth account. That makes attribution verifiable on the server, but switching staff on a shared tablet would then need the internet.
+- Someone who can extract an enrolled tablet's session (for example, on a rooted device) could attribute actions to another person who may use that tablet. Device lock and Android storage encryption are the main protection.
+- Tablets need PIN hashes (PBKDF2-SHA256) to check PINs offline. A tablet receives hashes only for active staff who may sign in on it. A copied tablet database allows offline guessing, so PIN length matters.
+- Server-verified attribution would need a per-person credential, such as one Auth account per staff member. Switching staff on a shared tablet would then need the internet. This is left for after the pilot.
+
+**PIN rule: 6 to 12 digits.** The app refuses to check shorter PINs, so a person with a shorter PIN cannot sign in. `python3 supabase/scripts/dev_tablets.py hash-pin` refuses them too. The server only ever receives the hash, so it cannot check the length itself.
 
 The development PINs for the fictional staff are listed in `supabase/seed.sql`. They exist only in the local stack.
 

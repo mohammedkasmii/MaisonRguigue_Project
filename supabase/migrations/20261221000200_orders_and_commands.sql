@@ -106,6 +106,12 @@ create index work_items_server_seq_idx on app.work_items (server_seq);
 
 -- Append-only activity history. Each event keeps the actor and tablet from the command, the
 -- tablet's local action time, and the server receipt time.
+--
+-- Attribution: the TABLET is authenticated; the PERSON is reported by that tablet (chosen with an
+-- offline PIN on the shared tablet) and is not independently verified by the server. The server
+-- only checks that the reported person exists, is active, holds the permission, and may use that
+-- tablet. actor_attribution records this, so a future per-person credential can add a stronger
+-- value without rewriting history.
 create table app.audit_events (
   id uuid primary key default gen_random_uuid(),
   event_type text not null,
@@ -115,6 +121,7 @@ create table app.audit_events (
   passage_request_id uuid references app.passage_requests (id) on delete restrict,
   actor_staff_id uuid not null references app.staff (id) on delete restrict,
   actor_roles app.staff_role[] not null,
+  actor_attribution text not null default 'tablet_reported' check (actor_attribution in ('tablet_reported')),
   tablet_id uuid not null references app.tablets (id) on delete restrict,
   command_id uuid not null,
   local_action_at timestamptz not null,
@@ -149,3 +156,14 @@ create trigger processed_commands_append_only
 create trigger processed_commands_no_truncate
   before truncate on app.processed_commands
   for each statement execute function app.forbid_history_change();
+
+comment on column app.audit_events.actor_staff_id is
+  'Person reported by the authenticated tablet (offline PIN on a shared tablet); not independently verified by the server.';
+comment on column app.audit_events.actor_attribution is
+  'How the person was established. tablet_reported: named by the authenticated tablet, not verified by the server.';
+comment on column app.orders.taken_by_staff_id is
+  'Person reported by the authenticated tablet as having taken the order; not independently verified by the server.';
+comment on column app.order_items.assigned_by_staff_id is
+  'Person reported by the authenticated tablet as having assigned the article; not independently verified by the server.';
+comment on column app.passage_requests.created_by_staff_id is
+  'Person reported by the authenticated tablet as having created the request; not independently verified by the server.';
