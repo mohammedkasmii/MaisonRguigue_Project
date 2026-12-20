@@ -1,0 +1,42 @@
+name: Backend CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  database:
+    name: Database tests and API smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          version: 3.7.0
+
+      # Database, Auth, and REST only; the other services are not used yet.
+      - name: Start local Supabase
+        run: >-
+          supabase start
+          -x studio -x imgproxy -x storage-api -x edge-runtime -x logflare -x vector
+          -x realtime -x mailpit -x supavisor -x postgres-meta
+
+      - name: Lint database functions
+        run: supabase db lint --schema public,app --level warning --fail-on error
+
+      - name: Run pgTAP database tests
+        run: supabase test db
+
+      - name: Re-apply migrations and seed on an empty database
+        run: supabase db reset
+
+      - name: API smoke test (Auth + REST, two tablets)
+        run: python3 supabase/scripts/dev_tablets.py smoke-test

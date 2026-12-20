@@ -1,0 +1,129 @@
+-- Shared fixtures for the pgTAP tests. Included with \ir inside each test's transaction, so every
+-- object here is rolled back with the test. All data is fictional.
+
+create schema tests;
+grant usage on schema tests to anon, authenticated;
+
+-- Creates a tablet Auth user and enrolls it. Returns the Auth user ID used to act as the tablet.
+create function tests.make_tablet(p_code text, p_kind text, p_team_codes text[] default '{}')
+returns uuid
+language plpgsql
+as $$
+declare
+  v_user_id uuid := gen_random_uuid();
+begin
+  insert into auth.users (id, email, aud, role)
+  values (v_user_id, 'tablet-' || lower(p_code) || '@maisonrguig.test', 'authenticated', 'authenticated');
+  perform public.admin_enroll_tablet(v_user_id, p_code, p_kind, 'Tablette de test ' || p_code, p_team_codes);
+  return v_user_id;
+end;
+$$;
+
+create function tests.make_staff(p_name text, p_roles text[], p_team_codes text[] default '{}', p_active boolean default true)
+returns uuid
+language sql
+as $$
+  select public.admin_upsert_staff(null, p_name, p_active, p_roles, p_team_codes, null);
+$$;
+
+-- Runs the following statements as the given tablet (role authenticated, JWT subject = its user).
+create function tests.act_as(p_auth_user_id uuid)
+returns void
+language plpgsql
+as $$
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', p_auth_user_id, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+end;
+$$;
+
+create function tests.act_as_anon()
+returns void
+language plpgsql
+as $$
+begin
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  execute 'set local role anon';
+end;
+$$;
+
+create function tests.act_as_owner()
+returns void
+language plpgsql
+as $$
+begin
+  execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
+end;
+$$;
+
+-- One order line with a correct total (unit price × quantity / 1000, half up).
+create function tests.line(p_number integer, p_article text, p_quantity_milli bigint, p_unit_price bigint, p_team text default null)
+returns jsonb
+language sql
+as $$
+  select jsonb_build_object(
+    'lineId', gen_random_uuid(),
+    'lineNumber', p_number,
+    'articleName', p_article,
+    'quantityMilli', p_quantity_milli,
+    'unit', 'pièce',
+    'unitPriceCentimes', p_unit_price,
+    'lineTotalCentimes', round((p_unit_price::numeric * p_quantity_milli) / 1000)::bigint,
+    'instructions', 'Instruction fictive ' || p_number,
+    'teamCode', p_team
+  );
+$$;
+
+-- A CREATE_ORDER payload (schema version 2) whose total matches its lines.
+create function tests.order_payload(p_tablet_code text, p_reference text, p_actor uuid, p_lines jsonb)
+returns jsonb
+language sql
+as $$
+  select jsonb_build_object(
+    'schemaVersion', 2,
+    'orderId', gen_random_uuid(),
+    'reference', p_reference,
+    'tabletCode', p_tablet_code,
+    'actorStaffId', p_actor,
+    'customerName', 'Client Fictif',
+    'customerPhone', '0600000000',
+    'pickupLocalDate', '2026-12-24',
+    'pickupLocalTime', '17:30',
+    'pickupTimeZone', 'Africa/Casablanca',
+    'description', 'Commande d''essai',
+    'totalCentimes', (select coalesce(sum((l ->> 'lineTotalCentimes')::bigint), 0) from jsonb_array_elements(p_lines) l),
+    'createdAtEpochMs', 1797000000000,
+    'lines', p_lines
+  );
+$$;
+
+create function tests.passage_payload(p_tablet_code text, p_reference text, p_actor uuid, p_team text)
+returns jsonb
+language sql
+as $$
+  select jsonb_build_object(
+    'schemaVersion', 2,
+    'requestId', gen_random_uuid(),
+    'reference', p_reference,
+    'tabletCode', p_tablet_code,
+    'actorStaffId', p_actor,
+    'articleName', 'Croissant (fictif)',
+    'quantityMilli', 60000,
+    'unit', 'pièce',
+    'teamCode', p_team,
+    'note', 'Pour la vitrine',
+    'createdAtEpochMs', 1797000000000
+  );
+$$;
+
+grant execute on all functions in schema tests to anon, authenticated;
+
+-- A DO block prints nothing, keeping the TAP output clean.
+do $$
+begin
+  perform public.admin_upsert_team('TPAT', 'Pâtisserie de test');
+  perform public.admin_upsert_team('TVIE', 'Viennoiserie de test');
+end;
+$$;
