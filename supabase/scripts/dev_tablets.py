@@ -9,14 +9,22 @@
       first response was lost, tablet B receives it exactly once with its reference and the
       identity of the person who took it, and a production tablet sees only its team's work.
 
-Both commands refuse to run unless `supabase status` reports a local API URL. Nothing is written
-to disk; generated passwords are printed once.
+  python3 supabase/scripts/dev_tablets.py hash-pin
+      Asks for a staff PIN (not echoed) and prints the hash to pass to admin_upsert_staff. Refuses
+      PINs that are not 6 to 12 digits, the same rule the app applies. Needs no stack.
+
+enroll and smoke-test refuse to run unless `supabase status` reports a local API URL. Nothing is
+written to disk; generated passwords are printed once.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import getpass
+import hashlib
 import json
+import re
 import secrets
 import string
 import subprocess
@@ -195,6 +203,19 @@ def smoke_test(env: dict[str, str]) -> int:
     return 1 if checks.failures else 0
 
 
+PIN_PATTERN = re.compile(r"^[0-9]{6,12}$")
+PIN_ITERATIONS = 100_000
+
+
+def hash_pin(pin: str, salt: bytes | None = None) -> str:
+    """PBKDF2-SHA256 in the format the app verifies: pbkdf2-sha256$iterations$salt$hash (base64)."""
+    if not PIN_PATTERN.fullmatch(pin):
+        raise ValueError("A PIN must have 6 to 12 digits.")
+    salt = salt if salt is not None else secrets.token_bytes(16)
+    derived = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, PIN_ITERATIONS)
+    return f"pbkdf2-sha256${PIN_ITERATIONS}${base64.b64encode(salt).decode()}${base64.b64encode(derived).decode()}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -207,7 +228,17 @@ def main() -> int:
         help="print only email:password (for the Android integration test in CI)",
     )
     sub.add_parser("smoke-test", help="run the end-to-end API check")
+    sub.add_parser("hash-pin", help="hash a staff PIN (6 to 12 digits) for admin_upsert_staff")
     args = parser.parse_args()
+
+    if args.command == "hash-pin":
+        pin = getpass.getpass("PIN (6 to 12 digits): ") if sys.stdin.isatty() else sys.stdin.readline().strip()
+        try:
+            print(hash_pin(pin))
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 2
+        return 0
 
     env = local_env()
     if args.command == "enroll":

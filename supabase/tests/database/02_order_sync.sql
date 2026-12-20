@@ -116,6 +116,19 @@ select is(
   'every audit event names the caissier and tablet X'
 );
 select is(
+  (select array_agg(distinct actor_attribution) from app.audit_events),
+  array['tablet_reported'],
+  'every audit actor is marked as reported by the tablet, not verified by the server'
+);
+select throws_ok(
+  $$insert into app.audit_events (event_type, entity_type, entity_id, actor_staff_id, actor_roles,
+      actor_attribution, tablet_id, command_id, local_action_at)
+    select 'test', 'order', gen_random_uuid(), e.actor_staff_id, e.actor_roles, 'server_verified',
+      e.tablet_id, gen_random_uuid(), now() from app.audit_events e limit 1$$,
+  '23514', null,
+  'no event can claim server-verified attribution yet'
+);
+select is(
   (select actor_roles from app.audit_events where event_type = 'order_created'),
   array['caissier']::app.staff_role[],
   'the actor''s role at the time is recorded'
