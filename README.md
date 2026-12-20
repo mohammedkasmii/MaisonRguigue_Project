@@ -54,6 +54,24 @@ Limits of this design:
 
 The development PINs for the fictional staff are listed in `supabase/seed.sql`. They exist only in the local stack.
 
+### Connect the app to a backend
+
+The app reads the backend address and its public (anon/publishable) key at build time. Without them it works offline only and says so in the sync banner. Never put the service-role key in the app.
+
+1. Start the local stack and note `API_URL` and `ANON_KEY` from `supabase status -o env`.
+2. Add them to `~/.gradle/gradle.properties` (outside the repository). The Android emulator reaches the computer at `10.0.2.2`:
+
+   ```properties
+   maisonrguig.supabaseUrl=http://10.0.2.2:54321
+   maisonrguig.supabaseKey=<ANON_KEY>
+   ```
+
+   CI can use the environment variables `MAISONRGUIG_SUPABASE_URL` and `MAISONRGUIG_SUPABASE_KEY` instead. Debug builds allow plain HTTP only to the emulator host and localhost; release builds require HTTPS.
+3. Enroll a tablet: `python3 supabase/scripts/dev_tablets.py enroll A counter`. Type the printed email and password on the app's tablet sign-in screen. The server decides the tablet code.
+4. Choose a staff member and enter their development PIN (for example, the fictional caissier uses `3000`).
+
+Backend CI also runs `TwoTabletSupabaseIntegrationTest`: two app databases against the real local stack, one order taken offline on tablet A and received once on tablet B with its reference and staff.
+
 ## Development workflow
 
 - Claude Code implements the app in focused changes on feature branches.
