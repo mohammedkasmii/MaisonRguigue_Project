@@ -419,6 +419,33 @@ begin
 end;
 $$;
 
+-- Whether a staff member may sign in on this tablet, so the tablet needs their PIN hash.
+create function app.may_unlock_tablet(p_staff_id uuid, p_tablet app.tablets)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1 from app.staff_roles r
+    where r.staff_id = p_staff_id
+      and (
+        r.role in ('admin', 'manager')
+        or (p_tablet.kind = 'counter' and r.role = 'caissier')
+        or (
+          p_tablet.kind = 'production'
+          and r.role = 'production'
+          and exists (
+            select 1
+            from app.team_memberships m
+            join app.tablet_teams tt on tt.team_id = m.team_id
+            where m.staff_id = p_staff_id and tt.tablet_id = p_tablet.id
+          )
+        )
+      )
+  );
+$$;
+
 -- The calling tablet. An unknown or retired tablet gets a permission error, not a recorded result,
 -- so its commands stay queued and visible on the tablet.
 create function app.require_calling_tablet()
@@ -530,7 +557,10 @@ end;
 $$;
 
 -- Staff, teams, and this tablet's own settings, for offline staff switching.
--- PIN hashes are included because the tablet checks PINs without a connection (see README).
+-- Every staff name is listed so tablets can show who did what. A PIN hash is sent only for active
+-- staff who may act on this kind of tablet, because the tablet checks PINs without a connection:
+-- counter tablets get admin, manager and caissier PINs; production tablets get admin and manager
+-- PINs plus those of members of the tablet's teams (see README, "Staff identity").
 create function public.pull_directory()
 returns jsonb
 language plpgsql
@@ -561,7 +591,7 @@ begin
         'id', s.id,
         'displayName', s.display_name,
         'active', s.active,
-        'pinHash', s.pin_hash,
+        'pinHash', case when s.active and app.may_unlock_tablet(s.id, v_tablet) then s.pin_hash end,
         'roles', to_jsonb(app.staff_roles_of(s.id)),
         'teamCodes', (
           select coalesce(jsonb_agg(t.code order by t.code), '[]'::jsonb)

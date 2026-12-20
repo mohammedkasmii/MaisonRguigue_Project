@@ -104,6 +104,47 @@ select throws_ok(
 );
 select lives_ok('select public.pull_directory()', 'an enrolled tablet can pull the directory');
 
+-- PIN hashes reach only tablets where that person may sign in -----------------------------------
+
+select tests.act_as_owner();
+select tests.make_tablet('P', 'production', array['TPAT']) as tablet_p \gset
+select public.admin_upsert_staff(null, 'Caissier PIN', true, array['caissier'], '{}',
+  'pbkdf2-sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=') as pin_caissier \gset
+select public.admin_upsert_staff(null, 'Pâtissier PIN', true, array['production'], array['TPAT'],
+  'pbkdf2-sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=') as pin_baker \gset
+select public.admin_upsert_staff(null, 'Viennois PIN', true, array['production'], array['TVIE'],
+  'pbkdf2-sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=') as pin_other_team \gset
+select public.admin_upsert_staff(null, 'Parti PIN', false, array['manager'], '{}',
+  'pbkdf2-sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=') as pin_inactive \gset
+
+create function tests.pin_hash_sent(p_directory jsonb, p_staff_id uuid)
+returns boolean
+language sql
+as $$
+  select exists (
+    select 1 from jsonb_array_elements(p_directory -> 'staff') s
+    where s ->> 'id' = p_staff_id::text and jsonb_typeof(s -> 'pinHash') = 'string'
+  );
+$$;
+grant execute on function tests.pin_hash_sent(jsonb, uuid) to authenticated;
+
+select tests.act_as(:'tablet_x');
+select public.pull_directory() as counter_dir \gset
+select ok(tests.pin_hash_sent(:'counter_dir'::jsonb, :'pin_caissier'), 'a counter tablet gets the caissier''s PIN hash');
+select ok(not tests.pin_hash_sent(:'counter_dir'::jsonb, :'pin_baker'), 'a counter tablet does not get production PIN hashes');
+select ok(not tests.pin_hash_sent(:'counter_dir'::jsonb, :'pin_inactive'), 'no tablet gets a deactivated person''s PIN hash');
+
+select tests.act_as(:'tablet_p');
+select public.pull_directory() as production_dir \gset
+select ok(tests.pin_hash_sent(:'production_dir'::jsonb, :'pin_baker'), 'a production tablet gets its team member''s PIN hash');
+select ok(not tests.pin_hash_sent(:'production_dir'::jsonb, :'pin_other_team'), 'it does not get other teams'' PIN hashes');
+select ok(not tests.pin_hash_sent(:'production_dir'::jsonb, :'pin_caissier'), 'it does not get the caissier''s PIN hash');
+select is(
+  jsonb_array_length(:'production_dir'::jsonb -> 'staff'),
+  jsonb_array_length(:'counter_dir'::jsonb -> 'staff'),
+  'every tablet still lists every name, for attribution'
+);
+
 select tests.act_as_owner();
 select is(
   (select count(*)::int from app.processed_commands),
