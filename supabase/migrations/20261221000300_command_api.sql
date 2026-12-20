@@ -157,8 +157,9 @@ begin
 end;
 $$;
 
--- The acting staff member must exist, be active now, and hold the permission now.
-create function app.require_actor(p jsonb, p_permission text)
+-- The acting staff member must exist, be active now, hold the permission now, and be someone who
+-- may sign in on the calling tablet (the same rule that decides which PIN hashes it receives).
+create function app.require_actor(p jsonb, p_permission text, p_tablet app.tablets)
 returns app.staff
 language plpgsql
 set search_path = ''
@@ -178,6 +179,9 @@ begin
   end if;
   if not app.staff_has_permission(v_staff.id, p_permission) then
     perform app.reject('ACTOR_NOT_PERMITTED', 'Ce membre du personnel n''a pas le droit de faire cette action.');
+  end if;
+  if not app.may_unlock_tablet(v_staff.id, p_tablet) then
+    perform app.reject('ACTOR_NOT_ON_TABLET', 'Ce membre du personnel ne peut pas utiliser cette tablette.');
   end if;
   return v_staff;
 end;
@@ -229,7 +233,7 @@ declare
   v_item_id uuid;
 begin
   perform app.require_common_fields(p_tablet, p);
-  v_actor := app.require_actor(p, 'order.create');
+  v_actor := app.require_actor(p, 'order.create', p_tablet);
   v_roles := app.staff_roles_of(v_actor.id);
 
   v_order.reference := app.req_text(p, 'reference', 16, true);
@@ -365,7 +369,7 @@ declare
   v_request app.passage_requests;
 begin
   perform app.require_common_fields(p_tablet, p);
-  v_actor := app.require_actor(p, 'passage.create');
+  v_actor := app.require_actor(p, 'passage.create', p_tablet);
 
   v_request.reference := app.req_text(p, 'reference', 16, true);
   if v_request.reference !~ ('^' || p_tablet.code || '-P[0-9]{4,9}$') then
