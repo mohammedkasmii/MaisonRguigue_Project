@@ -1,6 +1,6 @@
 # Maison Rguig — order management app: project plan
 
-**Status:** Revised draft after product and stack critique. No implementation, printer purchase, or hosting commitment has been approved.
+**Status:** Development authorized. Product and stack decisions remain provisional where this plan marks them open; printer purchase and production hosting are not yet decided.
 
 **Purpose of this document:** Describe the bakery's current requirements, a proposed product and technical design, the important unknowns, and the tests that would show whether the design works. A reviewer should challenge the proposal before development starts.
 
