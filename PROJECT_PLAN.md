@@ -28,7 +28,7 @@ The public business name appears as "Maison Rguig"; the repository uses "Maison-
 10. The production team responsible for an article should receive a task/alert and report when its work is done.
 11. The bakery may notify the customer when the order is ready for pickup.
 12. Staff roles: **Admin** (the person commissioning and managing the app), **Manager**, **Caissier**, and **Production team member** (employee assigned to a team). Both Manager and Caissier may take orders and assign their articles to teams. Confirm whether the bakery owner also needs an admin account.
-13. During the first-tablet stage, the manager hands production work to the responsible team. A manual or printed handoff during an internet outage is acceptable.
+13. During the first-tablet stage, the manager or caissier who takes a customer order hands its assigned work to the responsible team. A manual or printed handoff during an internet outage is acceptable.
 14. For articles made for shop display and walk-in customers (*passage*), the manager creates a production request by choosing an article and entering its quantity. No customer or price is required. The responsible team receives the request and reports completion.
 15. The planned tablets run Android. Their exact models and Android versions are not yet known.
 
@@ -52,7 +52,7 @@ The public business name appears as "Maison Rguig"; the repository uses "Maison-
 - Keep the order lifecycle, production progress, and payment balance separate. Proposed lifecycle states are **confirmée**, **récupérée**, **annulée**, and **non récupérée**. Readiness is calculated from applicable production work, with a manager override and reason for exceptions such as early or partial handover. Confirm whether partial pickup actually occurs.
 - When the work is complete, show **prête à récupérer** and let the manager notify the customer. Record who acknowledged the completion. Changing an article after preparation begins must create an explicit change alert or replacement ticket, with an acknowledgment; the exact procedure needs validation in the shop.
 - In-app alerts and live queues update on connected tablets. A background push notification is a possible later requirement; it should not be assumed to work merely because the app has live data subscriptions.
-- In the first deployment, the manager hands work directly to production. The app must make the order details available to the manager; a printed ticket is an optional aid once the printer and desired format are known. The team reports completion back to the manager, who records it on the tablet. When production tablets are introduced, the same work can appear in digital team queues with in-app alerts and direct team updates.
+- In the first deployment, the manager or caissier taking a customer order hands its assigned work directly to production. The app must show the assignment and instructions to that staff member; a printed ticket is an optional aid once the printer and desired format are known. The team reports completion back to the manager, who records it on the tablet. When production tablets are introduced, the same work can appear in digital team queues with in-app alerts and direct team updates.
 
 ### 3.3 Dashboard and search
 
@@ -92,7 +92,7 @@ The home screen and actions depend on the signed-in staff member. A staff member
 | Manage users, roles, teams, and app settings | Yes | No | No | No |
 | Manage catalogue and default team assignments | Yes | To confirm | No | No |
 | Take orders and assign articles to teams | Yes | Yes | Yes | No |
-| View complete customer orders and operational dashboard | Yes | Yes | Counter orders and payment views | Assigned work only |
+| View complete customer orders and operational dashboard | Yes | Yes | Full order detail and counter dashboard | Assigned work only |
 | Reassign work or correct an order | Yes | Yes | To confirm | No |
 | Create *passage* production requests | Yes | Yes | To confirm | No |
 | Start and finish assigned production work | Yes | Yes | No | Yes |
@@ -111,7 +111,7 @@ The exact schema will be designed after workflow validation. Candidate entities:
 - `users`, `staff_roles`, `teams`, `team_memberships`: staff identities, one or more roles per person, and production team membership.
 - `customers`: full name, normalized telephone number, optional notes, timestamps.
 - `catalogue_items`: name, category, default price/unit, default production team, active flag; production mode and lead time if staff confirm that these are useful.
-- `orders`: UUID, permanent local display reference, customer reference and contact snapshot, pickup local date, pickup local time, time-zone name, lifecycle state, order notes, staff ID of the person who took the order, creating tablet, timestamps, revision. The local date and time express the promised wall-clock pickup; a derived UTC instant can support reminders, but should not replace those fields. The local date and time express the promised wall-clock pickup; a derived UTC instant can support reminders, but should not replace those fields.
+- `orders`: UUID, permanent local display reference, customer reference and contact snapshot, pickup local date, pickup local time, time-zone name, lifecycle state, order notes, staff ID of the person who took the order, creating tablet, timestamps, revision. The local date and time express the promised wall-clock pickup; a derived UTC instant can support reminders, but should not replace those fields.
 - `order_items`: order reference, catalogue reference when applicable, name/price snapshot, decimal quantity and unit, instructions, line total, assigned team and assigning staff ID; production date if the bakery schedules work separately from pickup.
 - `work_items`: source type (`order_item` or `passage`), source reference, assigned team, work details needed by production, status, acknowledgment, timestamps. This table or its restricted read API must exclude customer phone numbers, order prices, and payments. How standard articles become a batch production sheet remains open.
 - `payments`: order reference, signed amount or adjustment type, method, timestamp, recorder, reference/note.
