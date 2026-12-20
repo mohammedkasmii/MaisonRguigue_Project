@@ -48,7 +48,7 @@ class LocalRecordStoreTest {
         runBlocking {
             store.provisionTablet("A")
 
-            val saved = store.createOrder(TestFixtures.order())
+            val saved = store.createOrder(TestFixtures.order(), TestFixtures.ACTOR_ID)
 
             assertEquals("A-0001", saved.reference)
             val order = db.localRecordDao().order(saved.id)
@@ -69,6 +69,14 @@ class LocalRecordStoreTest {
             assertEquals("A-0001", payload.reference)
             assertEquals(saved.id, payload.orderId)
             assertEquals(2, payload.lines.size)
+            // The person who took the order is named in the upload and kept locally (schema v2).
+            assertEquals(2, payload.schemaVersion)
+            assertEquals(TestFixtures.ACTOR_ID, payload.actorStaffId)
+            assertEquals(TestFixtures.ACTOR_ID, db.localRecordDao().order(saved.id)!!.takenByStaffId)
+            assertEquals(
+                listOf(TestFixtures.ACTOR_ID, TestFixtures.ACTOR_ID),
+                db.localRecordDao().orderLines(saved.id).map { it.assignedByStaffId },
+            )
         }
 
     @Test
@@ -76,7 +84,7 @@ class LocalRecordStoreTest {
         runBlocking {
             store.provisionTablet("A")
 
-            val saved = store.createPassageRequest(TestFixtures.passage())
+            val saved = store.createPassageRequest(TestFixtures.passage(), TestFixtures.ACTOR_ID)
 
             assertEquals("A-P0001", saved.reference)
             assertNotNull(db.localRecordDao().passageRequest(saved.id))
@@ -94,10 +102,10 @@ class LocalRecordStoreTest {
             // unique index AFTER the order and its lines were inserted in the same transaction.
             val atomicStore = LocalRecordStore(db, clock = TestFixtures.fixedClock, newCommandId = { "duplicate-command-id" })
             atomicStore.provisionTablet("A")
-            atomicStore.createOrder(TestFixtures.order("Premier client"))
+            atomicStore.createOrder(TestFixtures.order("Premier client"), TestFixtures.ACTOR_ID)
 
             try {
-                atomicStore.createOrder(TestFixtures.order("Second client"))
+                atomicStore.createOrder(TestFixtures.order("Second client"), TestFixtures.ACTOR_ID)
                 fail("Expected the duplicate command ID to abort the transaction")
             } catch (expected: Exception) {
                 assertUniqueViolation(expected)
@@ -109,7 +117,7 @@ class LocalRecordStoreTest {
             assertEquals(1, db.outboxDao().all().size)
 
             // The rolled-back save must not have used up number 0002.
-            val next = store.createOrder(TestFixtures.order("Troisième client"))
+            val next = store.createOrder(TestFixtures.order("Troisième client"), TestFixtures.ACTOR_ID)
             assertEquals("A-0002", next.reference)
         }
 
@@ -117,7 +125,7 @@ class LocalRecordStoreTest {
     fun refusesToSaveBeforeTheTabletHasACode() =
         runBlocking {
             try {
-                store.createOrder(TestFixtures.order())
+                store.createOrder(TestFixtures.order(), TestFixtures.ACTOR_ID)
                 fail("Expected TabletNotProvisionedException")
             } catch (expected: TabletNotProvisionedException) {
                 // expected
@@ -145,8 +153,8 @@ class LocalRecordStoreTest {
         runBlocking {
             store.provisionTablet("A")
 
-            val orders = (1..40).map { i -> async(Dispatchers.IO) { store.createOrder(TestFixtures.order("Client $i")) } }
-            val passages = (1..20).map { i -> async(Dispatchers.IO) { store.createPassageRequest(TestFixtures.passage("Article $i")) } }
+            val orders = (1..40).map { i -> async(Dispatchers.IO) { store.createOrder(TestFixtures.order("Client $i"), TestFixtures.ACTOR_ID) } }
+            val passages = (1..20).map { i -> async(Dispatchers.IO) { store.createPassageRequest(TestFixtures.passage("Article $i"), TestFixtures.ACTOR_ID) } }
             val orderRefs = orders.awaitAll().map { it.reference }
             val passageRefs = passages.awaitAll().map { it.reference }
 
@@ -159,7 +167,7 @@ class LocalRecordStoreTest {
     fun databaseRejectsADuplicateReference() =
         runBlocking {
             store.provisionTablet("A")
-            val saved = store.createOrder(TestFixtures.order())
+            val saved = store.createOrder(TestFixtures.order(), TestFixtures.ACTOR_ID)
             val existing = db.localRecordDao().order(saved.id)!!
             val clash: OrderEntity = existing.copy(id = "another-id")
             try {
@@ -174,14 +182,14 @@ class LocalRecordStoreTest {
     fun listsShowPendingUntilTheCommandIsAccepted() =
         runBlocking {
             store.provisionTablet("A")
-            val order = store.createOrder(TestFixtures.order())
-            val passage = store.createPassageRequest(TestFixtures.passage())
+            val order = store.createOrder(TestFixtures.order(), TestFixtures.ACTOR_ID)
+            val passage = store.createPassageRequest(TestFixtures.passage(), TestFixtures.ACTOR_ID)
 
             assertEquals(SyncStatus.LOCAL_PENDING, store.observeOrders().first().single().syncStatus)
             assertEquals(SyncStatus.LOCAL_PENDING, store.observePassageRequests().first().single().syncStatus)
 
-            db.outboxDao().recordAttempt(order.commandId, OutboxStatus.ACCEPTED.name, attemptedAtEpochMs = 1L, error = null)
-            db.outboxDao().recordAttempt(passage.commandId, OutboxStatus.REJECTED.name, attemptedAtEpochMs = 1L, error = "test")
+            db.outboxDao().recordAttempt(order.commandId, OutboxStatus.ACCEPTED.name, attemptedAtEpochMs = 1L, error = null, errorCode = null)
+            db.outboxDao().recordAttempt(passage.commandId, OutboxStatus.REJECTED.name, attemptedAtEpochMs = 1L, error = "test", errorCode = "TEST")
 
             assertEquals(SyncStatus.SYNCED, store.observeOrders().first().single().syncStatus)
             assertEquals(SyncStatus.NEEDS_ATTENTION, store.observePassageRequests().first().single().syncStatus)

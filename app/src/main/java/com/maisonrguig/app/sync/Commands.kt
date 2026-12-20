@@ -48,8 +48,14 @@ enum class SyncStatus {
     }
 }
 
+/**
+ * Payload schema version 2 (server: public.submit_command). Version 2 adds the acting staff member;
+ * the server refuses version 1.
+ */
+const val PAYLOAD_SCHEMA_VERSION = 2
+
 @Serializable
-data class OrderLinePayloadV1(
+data class OrderLinePayload(
     val lineId: String,
     val lineNumber: Int,
     val articleName: String,
@@ -62,11 +68,13 @@ data class OrderLinePayloadV1(
 )
 
 @Serializable
-data class CreateOrderPayloadV1(
-    val schemaVersion: Int = 1,
+data class CreateOrderPayload(
+    val schemaVersion: Int = PAYLOAD_SCHEMA_VERSION,
     val orderId: String,
     val reference: String,
     val tabletCode: String,
+    /** The signed-in staff member who took the order and assigned its articles. */
+    val actorStaffId: String,
     val customerName: String,
     val customerPhone: String,
     val pickupLocalDate: String,
@@ -75,16 +83,17 @@ data class CreateOrderPayloadV1(
     val description: String?,
     val totalCentimes: Long,
     val createdAtEpochMs: Long,
-    val lines: List<OrderLinePayloadV1>,
+    val lines: List<OrderLinePayload>,
 )
 
 /** Passage requests carry no customer or price fields (PROJECT_PLAN.md §3.6). */
 @Serializable
-data class CreatePassagePayloadV1(
-    val schemaVersion: Int = 1,
+data class CreatePassagePayload(
+    val schemaVersion: Int = PAYLOAD_SCHEMA_VERSION,
     val requestId: String,
     val reference: String,
     val tabletCode: String,
+    val actorStaffId: String,
     val articleName: String,
     val quantityMilli: Long,
     val unit: String,
@@ -96,14 +105,14 @@ data class CreatePassagePayloadV1(
 object CommandJson {
     private val json = Json { encodeDefaults = true }
 
-    fun encode(payload: CreateOrderPayloadV1): String = json.encodeToString(CreateOrderPayloadV1.serializer(), payload)
+    fun encode(payload: CreateOrderPayload): String = json.encodeToString(CreateOrderPayload.serializer(), payload)
 
-    fun encode(payload: CreatePassagePayloadV1): String = json.encodeToString(CreatePassagePayloadV1.serializer(), payload)
+    fun encode(payload: CreatePassagePayload): String = json.encodeToString(CreatePassagePayload.serializer(), payload)
 
-    fun decodeOrder(payloadJson: String): CreateOrderPayloadV1 = json.decodeFromString(CreateOrderPayloadV1.serializer(), payloadJson)
+    fun decodeOrder(payloadJson: String): CreateOrderPayload = json.decodeFromString(CreateOrderPayload.serializer(), payloadJson)
 
-    fun decodePassage(payloadJson: String): CreatePassagePayloadV1 =
-        json.decodeFromString(CreatePassagePayloadV1.serializer(), payloadJson)
+    fun decodePassage(payloadJson: String): CreatePassagePayload =
+        json.decodeFromString(CreatePassagePayload.serializer(), payloadJson)
 
     /** Hash of the exact payload bytes; the server stores it to reject a reused command ID with changed content. */
     fun sha256Hex(payloadJson: String): String =

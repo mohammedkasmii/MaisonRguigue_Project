@@ -30,4 +30,15 @@ object LocalReferences {
             ReferenceKind.PASSAGE -> "$tabletCode-P$number"
         }
     }
+
+    /** The sequence number of [reference] if it was issued by [tabletCode] for [kind]; otherwise null. */
+    fun sequenceOf(reference: String, tabletCode: String, kind: ReferenceKind): Long? {
+        val prefix =
+            when (kind) {
+                ReferenceKind.ORDER -> "$tabletCode-"
+                ReferenceKind.PASSAGE -> "$tabletCode-P"
+            }
+        if (!reference.startsWith(prefix)) return null
+        return reference.removePrefix(prefix).takeIf { digits -> digits.isNotEmpty() && digits.all(Char::isDigit) }?.toLongOrNull()
+    }
 }

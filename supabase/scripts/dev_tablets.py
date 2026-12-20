@@ -202,6 +202,10 @@ def main() -> int:
     enroll_parser.add_argument("code", help="tablet code, for example A")
     enroll_parser.add_argument("kind", choices=["counter", "production"])
     enroll_parser.add_argument("--teams", default="", help="comma-separated team codes for a production tablet")
+    enroll_parser.add_argument(
+        "--credentials-only", action="store_true",
+        help="print only email:password (for the Android integration test in CI)",
+    )
     sub.add_parser("smoke-test", help="run the end-to-end API check")
     args = parser.parse_args()
 
@@ -209,6 +213,9 @@ def main() -> int:
     if args.command == "enroll":
         teams = [team for team in args.teams.split(",") if team]
         email, password = enroll(env, args.code.upper(), args.kind, teams)
+        if args.credentials_only:
+            print(f"{email}:{password}")
+            return 0
         print(f"Tablet {args.code.upper()} enrolled on {env['API_URL']}")
         print(f"  email:    {email}")
         print(f"  password: {password}")

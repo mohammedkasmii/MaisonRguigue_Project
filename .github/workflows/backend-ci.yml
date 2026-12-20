@@ -40,3 +40,55 @@ jobs:
 
       - name: API smoke test (Auth + REST, two tablets)
         run: python3 supabase/scripts/dev_tablets.py smoke-test
+
+  android-sync:
+    name: Android two-tablet sync against local Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          version: 3.7.0
+
+      - name: Start local Supabase
+        run: >-
+          supabase start
+          -x studio -x imgproxy -x storage-api -x edge-runtime -x logflare -x vector
+          -x realtime -x mailpit -x supavisor -x postgres-meta
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+
+      # Two fresh tablet accounts on the throwaway local stack; nothing is stored.
+      - name: Run the two-tablet test against the local stack
+        run: |
+          chmod +x ./gradlew
+          eval "$(supabase status -o env | grep -E '^(API_URL|ANON_KEY)=')"
+          export MAISONRGUIG_IT_SUPABASE_URL="$API_URL"
+          export MAISONRGUIG_IT_SUPABASE_KEY="$ANON_KEY"
+          export MAISONRGUIG_IT_TABLET_A="$(python3 supabase/scripts/dev_tablets.py enroll IA counter --credentials-only)"
+          export MAISONRGUIG_IT_TABLET_B="$(python3 supabase/scripts/dev_tablets.py enroll IB counter --credentials-only)"
+          ./gradlew :app:testDebugUnitTest --tests 'com.maisonrguig.app.sync.TwoTabletSupabaseIntegrationTest' --stacktrace
+
+      - name: Fail if the integration test was skipped
+        run: |
+          report=app/build/test-results/testDebugUnitTest/TEST-com.maisonrguig.app.sync.TwoTabletSupabaseIntegrationTest.xml
+          test -f "$report"
+          if grep -q '<skipped' "$report"; then
+            echo "::error::The two-tablet integration test was skipped: the local stack settings did not reach the test."
+            exit 1
+          fi

@@ -48,6 +48,8 @@ import com.maisonrguig.app.domain.DraftValidator
 import com.maisonrguig.app.domain.OrderDraft
 import com.maisonrguig.app.domain.OrderLineDraft
 import com.maisonrguig.app.domain.PassageDraft
+import com.maisonrguig.app.domain.Permission
+import com.maisonrguig.app.domain.StaffMember
 import com.maisonrguig.app.sync.SyncStatus
 import java.time.LocalDate
 import java.time.ZoneId
@@ -65,7 +67,32 @@ fun HomeScreen(viewModel: HomeViewModel) {
                     val feedback by viewModel.setupFeedback.collectAsStateWithLifecycle()
                     TabletSetup(isSaving = isSaving, feedback = feedback, onSubmit = viewModel::provisionTablet)
                 }
-                is TabletState.Ready -> MainContent(viewModel = viewModel, tabletCode = state.code, isSaving = isSaving)
+                TabletState.NeedsEnrollment -> {
+                    val feedback by viewModel.setupFeedback.collectAsStateWithLifecycle()
+                    TabletSignIn(isSaving = isSaving, feedback = feedback, onSubmit = viewModel::enrollTablet)
+                }
+                is TabletState.Ready -> {
+                    val staff by viewModel.currentStaff.collectAsStateWithLifecycle()
+                    when (val person = staff) {
+                        null -> {
+                            val candidates by viewModel.signInCandidates.collectAsStateWithLifecycle()
+                            val feedback by viewModel.staffFeedback.collectAsStateWithLifecycle()
+                            val banner by viewModel.syncBanner.collectAsStateWithLifecycle()
+                            val syncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+                            StaffPicker(
+                                tabletCode = state.code,
+                                candidates = candidates,
+                                isChecking = isSaving,
+                                feedback = feedback,
+                                banner = banner,
+                                isSyncing = syncing,
+                                onUnlock = viewModel::unlockStaff,
+                                onSyncNow = viewModel::syncNow,
+                            )
+                        }
+                        else -> MainContent(viewModel = viewModel, tabletCode = state.code, staff = person, isSaving = isSaving)
+                    }
+                }
             }
         }
     }
@@ -100,29 +127,39 @@ private fun TabletSetup(isSaving: Boolean, feedback: FormFeedback?, onSubmit: (S
 private enum class FormMode { ORDER, PASSAGE }
 
 @Composable
-private fun MainContent(viewModel: HomeViewModel, tabletCode: String, isSaving: Boolean) {
+private fun MainContent(viewModel: HomeViewModel, tabletCode: String, staff: StaffMember, isSaving: Boolean) {
     val orders by viewModel.orders.collectAsStateWithLifecycle()
     val passages by viewModel.passageRequests.collectAsStateWithLifecycle()
     val orderFeedback by viewModel.orderFeedback.collectAsStateWithLifecycle()
     val passageFeedback by viewModel.passageFeedback.collectAsStateWithLifecycle()
+    val banner by viewModel.syncBanner.collectAsStateWithLifecycle()
+    val syncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val canOrder = staff.may(Permission.CREATE_ORDER)
+    val canPassage = staff.may(Permission.CREATE_PASSAGE)
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Maison Rguig · Tablette $tabletCode", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Version de développement : les enregistrements restent sur cette tablette. " +
-                "La synchronisation avec les autres tablettes n'est pas encore active.",
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        StaffBar(tabletCode = tabletCode, staff = staff, onSwitch = viewModel::lockStaff)
+        SyncBannerView(banner = banner, isSyncing = syncing, onSyncNow = viewModel::syncNow)
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            FormsPane(
-                isSaving = isSaving,
-                orderFeedback = orderFeedback,
-                passageFeedback = passageFeedback,
-                onSaveOrder = viewModel::saveOrder,
-                onSavePassage = viewModel::savePassageRequest,
-                modifier = Modifier.weight(1f),
-            )
+            if (canOrder || canPassage) {
+                FormsPane(
+                    isSaving = isSaving,
+                    orderFeedback = orderFeedback,
+                    passageFeedback = passageFeedback,
+                    onSaveOrder = viewModel::saveOrder,
+                    onSavePassage = viewModel::savePassageRequest,
+                    allowOrders = canOrder,
+                    allowPassages = canPassage,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Text(
+                    "Votre rôle n'a pas de saisie sur cette tablette. La file de production de votre équipe " +
+                        "arrive dans une prochaine version ; en attendant, le manager vous transmet le travail.",
+                    modifier = Modifier.weight(1f),
+                )
+            }
             RecordsPane(orders = orders, passages = passages, modifier = Modifier.weight(1f))
         }
     }
@@ -140,13 +177,22 @@ internal fun FormsPane(
     onSaveOrder: (OrderDraft, () -> Unit) -> Unit,
     onSavePassage: (PassageDraft, () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
+    allowOrders: Boolean = true,
+    allowPassages: Boolean = true,
 ) {
-    var mode by rememberSaveable { mutableStateOf(FormMode.ORDER) }
+    var chosenMode by rememberSaveable { mutableStateOf(if (allowOrders) FormMode.ORDER else FormMode.PASSAGE) }
+    // Only modes the signed-in role allows can be shown, even after a staff switch.
+    val mode =
+        when {
+            chosenMode == FormMode.ORDER && !allowOrders -> FormMode.PASSAGE
+            chosenMode == FormMode.PASSAGE && !allowPassages -> FormMode.ORDER
+            else -> chosenMode
+        }
     val formStates = rememberSaveableStateHolder()
     Column(modifier.verticalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ModeButton("Commande client", selected = mode == FormMode.ORDER) { mode = FormMode.ORDER }
-            ModeButton("Production passage", selected = mode == FormMode.PASSAGE) { mode = FormMode.PASSAGE }
+            if (allowOrders) ModeButton("Commande client", selected = mode == FormMode.ORDER) { chosenMode = FormMode.ORDER }
+            if (allowPassages) ModeButton("Production passage", selected = mode == FormMode.PASSAGE) { chosenMode = FormMode.PASSAGE }
         }
         Spacer(Modifier.height(12.dp))
         formStates.SaveableStateProvider(mode.name) {
@@ -267,7 +313,7 @@ private fun Field(
 }
 
 @Composable
-private fun FeedbackText(feedback: FormFeedback?) {
+internal fun FeedbackText(feedback: FormFeedback?) {
     if (feedback == null) return
     val color = if (feedback.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Column {
@@ -279,7 +325,7 @@ private fun FeedbackText(feedback: FormFeedback?) {
 private fun RecordsPane(orders: List<OrderListItem>, passages: List<PassageListItem>, modifier: Modifier) {
     LazyColumn(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Commandes (${orders.size})", style = MaterialTheme.typography.titleMedium) }
-        if (orders.isEmpty()) item { Text("Aucune commande enregistrée sur cette tablette.") }
+        if (orders.isEmpty()) item { Text("Aucune commande sur cette tablette.") }
         items(orders, key = { it.id }) { order ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -290,6 +336,11 @@ private fun RecordsPane(orders: List<OrderListItem>, passages: List<PassageListI
                     Text(order.customerName)
                     Text("Retrait : ${displayDate(order.pickupLocalDate)} à ${order.pickupLocalTime}")
                     Text("Total : ${Amounts.formatMad(order.totalCentimes)}")
+                    Text(
+                        "Prise par ${order.takenByName ?: "personne inconnue"} · tablette ${order.tabletCode}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    order.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
@@ -297,7 +348,7 @@ private fun RecordsPane(orders: List<OrderListItem>, passages: List<PassageListI
             Spacer(Modifier.height(8.dp))
             Text("Production passage (${passages.size})", style = MaterialTheme.typography.titleMedium)
         }
-        if (passages.isEmpty()) item { Text("Aucune demande de passage enregistrée sur cette tablette.") }
+        if (passages.isEmpty()) item { Text("Aucune demande de passage sur cette tablette.") }
         items(passages, key = { it.id }) { request ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -307,6 +358,11 @@ private fun RecordsPane(orders: List<OrderListItem>, passages: List<PassageListI
                     }
                     Text("${Amounts.formatQuantity(request.quantityMilli)} ${request.unit} · ${request.articleName}")
                     request.teamCode?.let { Text("Équipe : $it") }
+                    Text(
+                        "Demandée par ${request.createdByName ?: "personne inconnue"} · tablette ${request.tabletCode}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    request.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }
         }

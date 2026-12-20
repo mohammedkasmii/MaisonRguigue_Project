@@ -8,10 +8,11 @@ import org.junit.Test
 
 class CommandJsonTest {
     private val passage =
-        CreatePassagePayloadV1(
+        CreatePassagePayload(
             requestId = "req-1",
             reference = "A-P0001",
             tabletCode = "A",
+            actorStaffId = "10000000-0000-4000-8000-000000000002",
             articleName = "Croissant (fictif)",
             quantityMilli = 60_000,
             unit = "pièce",
@@ -23,7 +24,9 @@ class CommandJsonTest {
     @Test
     fun payloadRoundTripsAndIncludesSchemaVersion() {
         val json = CommandJson.encode(passage)
-        assertTrue(json.contains("\"schemaVersion\":1"))
+        // The server accepts only version 2, which names the acting staff member.
+        assertTrue(json.contains("\"schemaVersion\":2"))
+        assertTrue(json.contains("\"actorStaffId\":\"10000000-0000-4000-8000-000000000002\""))
         assertEquals(passage, CommandJson.decodePassage(json))
     }
 

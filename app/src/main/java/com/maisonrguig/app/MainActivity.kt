@@ -13,6 +13,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val app = application as MaisonRguigApplication
+        if (savedInstanceState == null && app.syncEngine.isConfigured) {
+            app.syncScheduler.schedulePeriodicSync()
+            app.syncScheduler.requestSync()
+        }
         setContent {
             MaterialTheme {
                 HomeScreen(viewModel)

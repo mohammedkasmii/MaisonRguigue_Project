@@ -40,8 +40,8 @@ class RestartPersistenceTest {
             val firstRun = AppDatabase.open(context, fileName)
             val before = LocalRecordStore(firstRun, clock = TestFixtures.fixedClock)
             before.provisionTablet("A")
-            val order = before.createOrder(TestFixtures.order())
-            val passage = before.createPassageRequest(TestFixtures.passage())
+            val order = before.createOrder(TestFixtures.order(), TestFixtures.ACTOR_ID)
+            val passage = before.createPassageRequest(TestFixtures.passage(), TestFixtures.ACTOR_ID)
             firstRun.close()
 
             val secondRun = AppDatabase.open(context, fileName)
@@ -60,8 +60,8 @@ class RestartPersistenceTest {
                 assertEquals(listOf(OutboxStatus.PENDING.name, OutboxStatus.PENDING.name), pending.map { it.status })
 
                 // Counters continue after the restart instead of reusing numbers.
-                assertEquals("A-0002", after.createOrder(TestFixtures.order()).reference)
-                assertEquals("A-P0002", after.createPassageRequest(TestFixtures.passage()).reference)
+                assertEquals("A-0002", after.createOrder(TestFixtures.order(), TestFixtures.ACTOR_ID).reference)
+                assertEquals("A-P0002", after.createPassageRequest(TestFixtures.passage(), TestFixtures.ACTOR_ID).reference)
             } finally {
                 secondRun.close()
             }
