@@ -82,6 +82,7 @@ jobs:
           export MAISONRGUIG_IT_SUPABASE_KEY="$ANON_KEY"
           export MAISONRGUIG_IT_TABLET_A="$(python3 supabase/scripts/dev_tablets.py enroll IA counter --credentials-only)"
           export MAISONRGUIG_IT_TABLET_B="$(python3 supabase/scripts/dev_tablets.py enroll IB counter --credentials-only)"
+          export MAISONRGUIG_IT_TABLET_P="$(python3 supabase/scripts/dev_tablets.py enroll IP production --teams PAT --credentials-only)"
           ./gradlew :app:testDebugUnitTest --tests 'com.maisonrguig.app.sync.TwoTabletSupabaseIntegrationTest' --stacktrace
 
       - name: Fail if the integration test was skipped

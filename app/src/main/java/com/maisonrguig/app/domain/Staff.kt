@@ -61,7 +61,10 @@ data class StaffMember(
  */
 object PinHashes {
     private const val PREFIX = "pbkdf2-sha256"
-    private val PIN_PATTERN = Regex("^[0-9]{4,12}$")
+    /** Pilot rule, shared with supabase/scripts/dev_tablets.py hash-pin: 6 to 12 digits. */
+    const val MIN_LENGTH = 6
+    const val MAX_LENGTH = 12
+    private val PIN_PATTERN = Regex("^[0-9]{$MIN_LENGTH,$MAX_LENGTH}$")
 
     fun isWellFormedPin(pin: String): Boolean = PIN_PATTERN.matches(pin)
 
@@ -81,7 +84,7 @@ object PinHashes {
 
     /** Produces a hash in the server's format; used by tests and the later admin screen. */
     fun encode(pin: String, salt: ByteArray, iterations: Int = 100_000): String {
-        require(isWellFormedPin(pin)) { "PIN must be 4 to 12 digits" }
+        require(isWellFormedPin(pin)) { "PIN must be $MIN_LENGTH to $MAX_LENGTH digits" }
         val encoder = Base64.getEncoder()
         return listOf(PREFIX, iterations.toString(), encoder.encodeToString(salt), encoder.encodeToString(derive(pin, salt, iterations, 256)))
             .joinToString("$")

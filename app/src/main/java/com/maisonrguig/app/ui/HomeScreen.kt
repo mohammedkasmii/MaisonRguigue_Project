@@ -67,9 +67,14 @@ fun HomeScreen(viewModel: HomeViewModel) {
                     val feedback by viewModel.setupFeedback.collectAsStateWithLifecycle()
                     TabletSetup(isSaving = isSaving, feedback = feedback, onSubmit = viewModel::provisionTablet)
                 }
-                TabletState.NeedsEnrollment -> {
+                is TabletState.NeedsEnrollment -> {
                     val feedback by viewModel.setupFeedback.collectAsStateWithLifecycle()
-                    TabletSignIn(isSaving = isSaving, feedback = feedback, onSubmit = viewModel::enrollTablet)
+                    TabletSignIn(
+                        isSaving = isSaving,
+                        feedback = feedback,
+                        existingCode = state.existingCode,
+                        onSubmit = viewModel::enrollTablet,
+                    )
                 }
                 is TabletState.Ready -> {
                     val staff by viewModel.currentStaff.collectAsStateWithLifecycle()

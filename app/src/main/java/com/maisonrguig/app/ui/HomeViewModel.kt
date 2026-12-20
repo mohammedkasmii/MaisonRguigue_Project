@@ -13,6 +13,7 @@ import com.maisonrguig.app.data.StaffSession
 import com.maisonrguig.app.data.UnlockResult
 import com.maisonrguig.app.data.local.OutboxCounts
 import com.maisonrguig.app.data.local.SyncStateDao
+import com.maisonrguig.app.data.local.DeviceSettingsEntity
 import com.maisonrguig.app.data.local.OutboxDao
 import com.maisonrguig.app.domain.DraftValidator
 import com.maisonrguig.app.domain.OrderDraft
@@ -38,11 +39,23 @@ sealed interface TabletState {
     /** No backend in this build: the tablet code is typed once, as in the first foundation PR. */
     data object NotProvisioned : TabletState
 
-    /** Backend configured but this tablet has not signed in yet; the server assigns its code. */
-    data object NeedsEnrollment : TabletState
+    /**
+     * Backend configured but this tablet has not signed in yet; the server assigns its code.
+     * [existingCode] is set for a tablet that already has a local code (for example one upgraded
+     * from the offline-only version): it must sign in with the account for that same code.
+     */
+    data class NeedsEnrollment(val existingCode: String? = null) : TabletState
 
     data class Ready(val code: String) : TabletState
 }
+
+/** Which first screen a tablet shows. With a backend, a tablet is ready only once it has signed in. */
+fun tabletStateOf(settings: DeviceSettingsEntity?, backendConfigured: Boolean): TabletState =
+    when {
+        backendConfigured && settings?.serverTabletId == null -> TabletState.NeedsEnrollment(settings?.tabletCode)
+        settings?.tabletCode != null -> TabletState.Ready(settings.tabletCode)
+        else -> TabletState.NotProvisioned
+    }
 
 data class FormFeedback(val isError: Boolean, val messages: List<String>)
 
@@ -64,14 +77,8 @@ class HomeViewModel(
     syncState: SyncStateDao,
 ) : ViewModel() {
     val tabletState: StateFlow<TabletState> =
-        store.observeTabletCode()
-            .map { code ->
-                when {
-                    code != null -> TabletState.Ready(code)
-                    syncEngine.isConfigured -> TabletState.NeedsEnrollment
-                    else -> TabletState.NotProvisioned
-                }
-            }
+        store.observeDeviceSettings()
+            .map { settings -> tabletStateOf(settings, syncEngine.isConfigured) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), TabletState.Loading)
 
     val currentStaff: StateFlow<StaffMember?> = staffSession.current

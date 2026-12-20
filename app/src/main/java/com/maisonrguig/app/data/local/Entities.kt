@@ -159,6 +159,29 @@ data class TeamEntity(
     val active: Boolean,
 )
 
+/**
+ * Production work downloaded from the server (one per assigned order article or passage request).
+ * Production tablets receive only their teams' items, with no customer, price, or payment data.
+ */
+@Entity(tableName = "work_items", indices = [Index(value = ["teamCode", "status"])])
+data class WorkItemEntity(
+    @PrimaryKey val id: String,
+    /** order_item or passage. */
+    val sourceType: String,
+    /** Order or passage reference, e.g. "A-0147". */
+    val sourceReference: String,
+    val teamCode: String,
+    val articleName: String,
+    val quantityMilli: Long,
+    val unit: String,
+    val instructions: String?,
+    val dueLocalDate: String?,
+    val dueLocalTime: String?,
+    /** a_faire, en_preparation or termine (server values). */
+    val status: String,
+    val serverSeq: Long,
+)
+
 /** Single row (id = 1): download position and the last sync outcome shown to staff. */
 @Entity(tableName = "sync_state")
 data class SyncStateEntity(

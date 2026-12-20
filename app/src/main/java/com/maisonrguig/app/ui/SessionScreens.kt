@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.maisonrguig.app.domain.PinHashes
 import com.maisonrguig.app.domain.BAKERY_TIME_ZONE
 import com.maisonrguig.app.domain.StaffMember
 import java.time.Instant
@@ -36,7 +37,12 @@ import java.time.format.DateTimeFormatter
 
 /** First start with a backend: the admin signs the tablet in with the tablet's own account. */
 @Composable
-internal fun TabletSignIn(isSaving: Boolean, feedback: FormFeedback?, onSubmit: (String, String) -> Unit) {
+internal fun TabletSignIn(
+    isSaving: Boolean,
+    feedback: FormFeedback?,
+    existingCode: String?,
+    onSubmit: (String, String) -> Unit,
+) {
     var email by rememberSaveable { mutableStateOf("") }
     // Not saved across recreation on purpose: the password should not outlive the screen.
     var password by remember { mutableStateOf("") }
@@ -49,6 +55,13 @@ internal fun TabletSignIn(isSaving: Boolean, feedback: FormFeedback?, onSubmit: 
             "Saisissez le compte de la tablette fourni par l'administrateur. Le serveur attribue le code tablette " +
                 "(ex. A) qui préfixe les numéros de commande. Une connexion internet est nécessaire cette fois-ci.",
         )
+        if (existingCode != null) {
+            Text(
+                "Cette tablette utilise déjà le code $existingCode : connectez-la avec le compte de la tablette " +
+                    "$existingCode. Ses enregistrements restent sur la tablette.",
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         OutlinedTextField(
             value = email,
             onValueChange = { email = it },
@@ -116,15 +129,16 @@ internal fun StaffPicker(
         if (selected != null) {
             OutlinedTextField(
                 value = pin,
-                onValueChange = { value -> pin = value.filter(Char::isDigit).take(12) },
+                onValueChange = { value -> pin = value.filter(Char::isDigit).take(PinHashes.MAX_LENGTH) },
                 label = { Text("Code PIN de ${selected.displayName}") },
+                supportingText = { Text("${PinHashes.MIN_LENGTH} à ${PinHashes.MAX_LENGTH} chiffres") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 modifier = Modifier.fillMaxWidth(),
             )
             FeedbackText(feedback)
-            Button(onClick = { onUnlock(selected.id, pin) }, enabled = !isChecking && pin.length >= 4) {
+            Button(onClick = { onUnlock(selected.id, pin) }, enabled = !isChecking && PinHashes.isWellFormedPin(pin)) {
                 Text(if (isChecking) "Vérification…" else "Ouvrir ma session")
             }
         }

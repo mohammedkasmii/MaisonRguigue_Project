@@ -73,9 +73,11 @@ The app reads the backend address and its public (anon/publishable) key at build
 
    CI can use the environment variables `MAISONRGUIG_SUPABASE_URL` and `MAISONRGUIG_SUPABASE_KEY` instead. Debug builds allow plain HTTP only to the emulator host and localhost; release builds require HTTPS.
 3. Enroll a tablet: `python3 supabase/scripts/dev_tablets.py enroll A counter`. Type the printed email and password on the app's tablet sign-in screen. The server decides the tablet code.
-4. Choose a staff member and enter their development PIN (for example, the fictional caissier uses `3000`).
+4. Choose a staff member and enter their development PIN (for example, the fictional caissier uses `333333`).
 
-Backend CI also runs `TwoTabletSupabaseIntegrationTest`: two app databases against the real local stack, one order taken offline on tablet A and received once on tablet B with its reference and staff.
+**Upgrading a tablet from the offline-only version (database v1):** the tablet keeps its code and its records, and opens on the tablet sign-in screen. It must sign in with the account for that same code; an account for another code is refused. **Orders and passage requests that were still waiting to sync under v1 stay on that tablet and will never sync.** v1 did not record who took them, and the server requires that. The upgrade marks them "needs attention" with an explanation, and never sends them. If other tablets need them, re-enter them after signing in. New records sync normally, and numbering continues after the old ones.
+
+Backend CI also runs `TwoTabletSupabaseIntegrationTest`: app databases against the real local stack. An order taken offline on tablet A is received once on tablet B with its reference and staff, and a production tablet receives only its team's work items.
 
 ## Development workflow
 

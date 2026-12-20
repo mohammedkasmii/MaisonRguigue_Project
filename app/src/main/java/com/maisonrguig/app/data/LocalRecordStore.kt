@@ -97,6 +97,8 @@ class LocalRecordStore(
 
     fun observeTabletCode(): Flow<String?> = records.observeDeviceSettings().map { it?.tabletCode }
 
+    fun observeDeviceSettings(): Flow<DeviceSettingsEntity?> = records.observeDeviceSettings()
+
     /** Assigns this tablet's code once. Re-entering the same code is accepted; a different code is refused. */
     suspend fun provisionTablet(rawCode: String): String {
         val code = TabletCodes.normalize(rawCode) ?: throw InvalidTabletCodeException(rawCode)

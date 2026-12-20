@@ -61,6 +61,7 @@ data class StaffDto(
 data class ChangesDto(
     val orders: List<RemoteOrderDto> = emptyList(),
     val passageRequests: List<RemotePassageDto> = emptyList(),
+    val workItems: List<RemoteWorkItemDto> = emptyList(),
     val lastSeq: Long,
     val hasMore: Boolean,
 )
@@ -97,6 +98,22 @@ data class RemoteOrderLineDto(
     val instructions: String? = null,
     val teamCode: String? = null,
     val assignedByStaffId: String? = null,
+)
+
+@Serializable
+data class RemoteWorkItemDto(
+    val workItemId: String,
+    val sourceType: String,
+    val sourceReference: String,
+    val teamCode: String,
+    val articleName: String,
+    val quantityMilli: Long,
+    val unit: String,
+    val instructions: String? = null,
+    val dueLocalDate: String? = null,
+    val dueLocalTime: String? = null,
+    val status: String,
+    val serverSeq: Long,
 )
 
 @Serializable

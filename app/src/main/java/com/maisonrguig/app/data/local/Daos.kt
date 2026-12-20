@@ -165,6 +165,21 @@ data class OutboxCounts(
 )
 
 @Dao
+interface WorkItemDao {
+    @Query("SELECT * FROM work_items WHERE id = :id")
+    suspend fun byId(id: String): WorkItemEntity?
+
+    @Upsert
+    suspend fun upsert(item: WorkItemEntity)
+
+    @Query("SELECT * FROM work_items ORDER BY dueLocalDate IS NULL, dueLocalDate, dueLocalTime, serverSeq")
+    suspend fun all(): List<WorkItemEntity>
+
+    @Query("SELECT * FROM work_items ORDER BY dueLocalDate IS NULL, dueLocalDate, dueLocalTime, serverSeq")
+    fun observeAll(): Flow<List<WorkItemEntity>>
+}
+
+@Dao
 interface SyncStateDao {
     @Query("SELECT * FROM sync_state WHERE id = 1")
     suspend fun get(): SyncStateEntity?

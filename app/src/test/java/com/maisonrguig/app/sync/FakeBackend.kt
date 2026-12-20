@@ -11,9 +11,22 @@ import java.security.MessageDigest
  * Fictional data only.
  */
 class FakeBackend {
-    data class Tablet(val id: String, val code: String, val email: String, val password: String)
+    data class Tablet(
+        val id: String,
+        val code: String,
+        val email: String,
+        val password: String,
+        val kind: String = "counter",
+        val teams: List<String> = emptyList(),
+    )
 
-    data class Staff(val id: String, val name: String, val roles: List<String>, var active: Boolean = true)
+    data class Staff(
+        val id: String,
+        val name: String,
+        val roles: List<String>,
+        var active: Boolean = true,
+        val teams: List<String> = emptyList(),
+    )
 
     private data class Recorded(val hash: String, val tabletCode: String, val result: SubmitResult)
 
@@ -22,10 +35,11 @@ class FakeBackend {
         mutableListOf(
             Staff(CAISSIER, "Karim Exemple", listOf("caissier")),
             Staff(MANAGER, "Nadia Exemple", listOf("manager")),
-            Staff(BAKER, "Samir Exemple", listOf("production")),
+            Staff(BAKER, "Samir Exemple", listOf("production"), teams = listOf("PAT")),
         )
     val orders = mutableListOf<RemoteOrderDto>()
     val passages = mutableListOf<RemotePassageDto>()
+    val workItems = mutableListOf<RemoteWorkItemDto>()
     private val commands = mutableMapOf<String, Recorded>()
     private var seq = 0L
 
@@ -38,8 +52,9 @@ class FakeBackend {
     var submitCalls = 0
         private set
 
-    fun enroll(code: String): Tablet =
-        Tablet("tablet-id-$code", code, "tablet-${code.lowercase()}@maisonrguig.test", "mot-de-passe-$code").also { tablets += it }
+    fun enroll(code: String, kind: String = "counter", teams: List<String> = emptyList()): Tablet =
+        Tablet("tablet-id-$code", code, "tablet-${code.lowercase()}@maisonrguig.test", "mot-de-passe-$code", kind, teams)
+            .also { tablets += it }
 
     fun api(): FakeRemoteApi = FakeRemoteApi(this)
 
@@ -106,6 +121,25 @@ class FakeBackend {
                                             )
                                         },
                                 )
+                            // As app.apply_create_order: one production work item per assigned article.
+                            for (line in payload.lines) {
+                                val team = line.teamCode?.uppercase() ?: continue
+                                workItems +=
+                                    RemoteWorkItemDto(
+                                        workItemId = "work-${line.lineId}",
+                                        sourceType = "order_item",
+                                        sourceReference = payload.reference,
+                                        teamCode = team,
+                                        articleName = line.articleName,
+                                        quantityMilli = line.quantityMilli,
+                                        unit = line.unit,
+                                        instructions = line.instructions,
+                                        dueLocalDate = payload.pickupLocalDate,
+                                        dueLocalTime = payload.pickupLocalTime,
+                                        status = "a_faire",
+                                        serverSeq = ++seq,
+                                    )
+                            }
                             SubmitResult.Accepted(payload.reference)
                         }
                     }
@@ -127,6 +161,20 @@ class FakeBackend {
                             createdAtEpochMs = payload.createdAtEpochMs,
                             serverSeq = ++seq,
                         )
+                    payload.teamCode?.uppercase()?.let { team ->
+                        workItems +=
+                            RemoteWorkItemDto(
+                                workItemId = "work-${payload.requestId}",
+                                sourceType = "passage",
+                                sourceReference = payload.reference,
+                                teamCode = team,
+                                articleName = payload.articleName,
+                                quantityMilli = payload.quantityMilli,
+                                unit = payload.unit,
+                                status = "a_faire",
+                                serverSeq = ++seq,
+                            )
+                    }
                     SubmitResult.Accepted(payload.reference)
                 }
             }
@@ -147,9 +195,19 @@ class FakeBackend {
 
     private fun rejected(code: String) = SubmitResult.Rejected(code, "Refusé : $code")
 
+    /** As app.may_unlock_tablet. */
+    private fun mayUnlock(person: Staff, tablet: Tablet): Boolean =
+        person.active &&
+            when (tablet.kind) {
+                "counter" -> person.roles.any { it in setOf("admin", "manager", "caissier") }
+                else ->
+                    person.roles.any { it in setOf("admin", "manager") } ||
+                        ("production" in person.roles && person.teams.any { it in tablet.teams })
+            }
+
     internal fun directory(tablet: Tablet) =
         DirectoryDto(
-            tablet = TabletDto(tablet.id, tablet.code, "counter"),
+            tablet = TabletDto(tablet.id, tablet.code, tablet.kind),
             teams = listOf(TeamDto("PAT", "Pâtisserie", true), TeamDto("VIE", "Viennoiserie", true)),
             staff =
                 staff.map { person ->
@@ -157,20 +215,27 @@ class FakeBackend {
                         id = person.id,
                         displayName = person.name,
                         active = person.active,
-                        pinHash = if (person.active && "production" !in person.roles) PIN_HASH else null,
+                        pinHash = if (mayUnlock(person, tablet)) PIN_HASH else null,
                         roles = person.roles,
                     )
                 },
         )
 
-    internal fun changes(afterSeq: Long, limit: Int): ChangesDto {
-        val newOrders = orders.filter { it.serverSeq > afterSeq }
-        val newPassages = passages.filter { it.serverSeq > afterSeq }
-        val numbers = (newOrders.map { it.serverSeq } + newPassages.map { it.serverSeq }).sorted().take(limit)
+    /** As public.pull_changes: production tablets get only their teams' work items. */
+    internal fun changes(tablet: Tablet, afterSeq: Long, limit: Int): ChangesDto {
+        val counter = tablet.kind == "counter"
+        val newOrders = if (counter) orders.filter { it.serverSeq > afterSeq } else emptyList()
+        val newPassages = if (counter) passages.filter { it.serverSeq > afterSeq } else emptyList()
+        val newWork = workItems.filter { it.serverSeq > afterSeq && (counter || it.teamCode in tablet.teams) }
+        val numbers =
+            (newOrders.map { it.serverSeq } + newPassages.map { it.serverSeq } + newWork.map { it.serverSeq })
+                .sorted()
+                .take(limit)
         val last = numbers.lastOrNull() ?: afterSeq
         return ChangesDto(
             orders = newOrders.filter { it.serverSeq <= last },
             passageRequests = newPassages.filter { it.serverSeq <= last },
+            workItems = newWork.filter { it.serverSeq <= last },
             lastSeq = last,
             hasMore = numbers.size == limit,
         )
@@ -180,7 +245,7 @@ class FakeBackend {
         const val CAISSIER = "10000000-0000-4000-8000-000000000003"
         const val MANAGER = "10000000-0000-4000-8000-000000000002"
         const val BAKER = "10000000-0000-4000-8000-000000000004"
-        const val PIN = "3000"
+        const val PIN = "333333"
         const val OFFLINE = "Pas de connexion au serveur. Les enregistrements restent sur cette tablette."
         val PIN_HASH: String = PinHashes.encode(PIN, ByteArray(16) { 7 }, iterations = 10_000)
 
@@ -210,6 +275,6 @@ class FakeRemoteApi(private val backend: FakeBackend) : RemoteApi {
 
     override suspend fun pullChanges(afterSeq: Long, limit: Int): ChangesDto {
         if (backend.offline) throw RemoteProblem(FakeBackend.OFFLINE)
-        return backend.changes(afterSeq, limit)
+        return backend.changes(checkNotNull(tablet), afterSeq, limit)
     }
 }

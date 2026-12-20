@@ -81,6 +81,9 @@ class StaffSession(
         val person = directory.staff(staffId)?.toMember() ?: return UnlockResult.Refused("Personne inconnue sur cette tablette.")
         if (!person.active) return UnlockResult.Refused("Ce compte est désactivé.")
         val hash = person.pinHash ?: return UnlockResult.Refused("Cette personne ne peut pas se connecter sur cette tablette.")
+        if (!PinHashes.isWellFormedPin(pin)) {
+            return UnlockResult.Refused("Le code PIN comporte ${PinHashes.MIN_LENGTH} à ${PinHashes.MAX_LENGTH} chiffres.")
+        }
         // PBKDF2 takes a noticeable moment on older tablets; keep it off the main thread.
         val matches = withContext(Dispatchers.Default) { PinHashes.verify(pin, hash) }
         if (!matches) {

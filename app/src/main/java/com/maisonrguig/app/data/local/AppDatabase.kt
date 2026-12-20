@@ -18,6 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StaffEntity::class,
         TeamEntity::class,
         SyncStateEntity::class,
+        WorkItemEntity::class,
     ],
     version = 2,
     exportSchema = true,
@@ -30,6 +31,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun directoryDao(): DirectoryDao
 
     abstract fun syncStateDao(): SyncStateDao
+
+    abstract fun workItemDao(): WorkItemDao
 
     companion object {
         const val FILE_NAME = "maison-rguig.db"
@@ -45,9 +48,13 @@ abstract class AppDatabase : RoomDatabase() {
 
         /**
          * v1 → v2: shared-backend sync. Adds who took or assigned each record, where a record came
-         * from, the downloaded staff directory, and the sync position. Existing rows are kept.
-         * Commands queued by v1 carry no acting staff member; the server refuses them
-         * (UNSUPPORTED_SCHEMA_VERSION) and they stay visible as needing attention.
+         * from, the downloaded staff directory, production work items, and the sync position.
+         * Existing rows are kept.
+         *
+         * Limitation: commands queued by v1 do not name the person who acted, so the server cannot
+         * accept them. They are marked here as refused with [LEGACY_V1_CODE] and are never sent: the
+         * records stay on this tablet only, shown as needing attention, and must be entered again
+         * if other tablets need them.
          */
         val MIGRATION_1_2 =
             object : Migration(1, 2) {
@@ -77,8 +84,26 @@ abstract class AppDatabase : RoomDatabase() {
                             "`lastAttemptAtEpochMs` INTEGER, `lastSuccessAtEpochMs` INTEGER, `lastProblem` TEXT, " +
                             "PRIMARY KEY(`id`))",
                     )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `work_items` (`id` TEXT NOT NULL, `sourceType` TEXT NOT NULL, " +
+                            "`sourceReference` TEXT NOT NULL, `teamCode` TEXT NOT NULL, `articleName` TEXT NOT NULL, " +
+                            "`quantityMilli` INTEGER NOT NULL, `unit` TEXT NOT NULL, `instructions` TEXT, " +
+                            "`dueLocalDate` TEXT, `dueLocalTime` TEXT, `status` TEXT NOT NULL, `serverSeq` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_work_items_teamCode_status` ON `work_items` (`teamCode`, `status`)")
+                    db.execSQL(
+                        "UPDATE outbox_commands SET status = 'REJECTED', lastErrorCode = ?, lastError = ? " +
+                            "WHERE status IN ('PENDING', 'IN_FLIGHT')",
+                        arrayOf(LEGACY_V1_CODE, LEGACY_V1_MESSAGE),
+                    )
                 }
             }
+
+        const val LEGACY_V1_CODE = "LEGACY_V1_COMMAND"
+        const val LEGACY_V1_MESSAGE =
+            "Enregistré avant la mise à jour de l'application : reste sur cette tablette et ne peut pas être " +
+                "synchronisé. Ressaisissez-le si d'autres tablettes en ont besoin."
 
         val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
     }

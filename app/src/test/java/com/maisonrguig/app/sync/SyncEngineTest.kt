@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.maisonrguig.app.data.LegacyV1Database
 import com.maisonrguig.app.data.LocalRecordStore
 import com.maisonrguig.app.data.MemoryUnlockAttemptStore
 import com.maisonrguig.app.data.StaffSession
@@ -12,6 +13,8 @@ import com.maisonrguig.app.data.TestFixtures
 import com.maisonrguig.app.data.UnlockResult
 import com.maisonrguig.app.data.local.AppDatabase
 import com.maisonrguig.app.data.local.RecordOrigin
+import com.maisonrguig.app.ui.TabletState
+import com.maisonrguig.app.ui.tabletStateOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -174,6 +177,74 @@ class SyncEngineTest {
         }
 
     @Test
+    fun tabletUpgradedFromVersion1SignsInAndSyncsNewWorkOnly() =
+        runBlocking {
+            LegacyV1Database.create(context, FILE_A)
+            val a = open(FILE_A)
+
+            // The upgraded tablet keeps its code but is not signed in: it must reach the sign-in screen.
+            assertEquals(
+                TabletState.NeedsEnrollment(existingCode = "A"),
+                tabletStateOf(a.db.localRecordDao().deviceSettings(), backendConfigured = true),
+            )
+            assertEquals(SyncEngine.NOT_ENROLLED, a.engine.syncOnce().problem)
+
+            // Only the account for tablet A is accepted.
+            try {
+                a.engine.enroll(tabletB.email, tabletB.password)
+                fail("Expected TabletCodeMismatchException")
+            } catch (expected: TabletCodeMismatchException) {
+                assertTrue(expected.message!!.contains("B"))
+            }
+            assertEquals("A", a.engine.enroll(tabletA.email, tabletA.password))
+            assertEquals(TabletState.Ready("A"), tabletStateOf(a.db.localRecordDao().deviceSettings(), backendConfigured = true))
+
+            // New work continues the tablet's numbering and syncs; the v1 order is never sent.
+            val created = a.store.createOrder(TestFixtures.order(), FakeBackend.CAISSIER)
+            assertEquals("A-0002", created.reference)
+            val outcome = a.engine.syncOnce()
+            assertTrue(outcome.completed)
+            assertEquals(1, outcome.accepted)
+            assertEquals(1, backend.submitCalls)
+            assertEquals(listOf(created.reference), backend.orders.map { it.reference })
+
+            val listed = a.store.observeOrders().first().associateBy { it.reference }
+            assertEquals(SyncStatus.SYNCED, listed.getValue("A-0002").syncStatus)
+            assertEquals(SyncStatus.NEEDS_ATTENTION, listed.getValue(LegacyV1Database.ORDER_REFERENCE).syncStatus)
+            assertEquals(AppDatabase.LEGACY_V1_MESSAGE, listed.getValue(LegacyV1Database.ORDER_REFERENCE).problem)
+        }
+
+    @Test
+    fun productionTabletStoresItsTeamsWorkBeforeMovingTheCursor() =
+        runBlocking {
+            val production = backend.enroll("P", kind = "production", teams = listOf("PAT"))
+            val p = enrolled(FILE_B, production)
+            val a = enrolled(FILE_A, tabletA)
+            val order = a.store.createOrder(TestFixtures.order(), FakeBackend.CAISSIER)
+            a.store.createPassageRequest(TestFixtures.passage(), FakeBackend.MANAGER)
+            assertTrue(a.engine.syncOnce().completed)
+
+            val pass = p.engine.syncOnce()
+            assertTrue(pass.completed)
+            assertEquals(1, pass.received)
+            val stored = p.db.workItemDao().all().single()
+            assertEquals("PAT", stored.teamCode)
+            assertEquals(order.reference, stored.sourceReference)
+            assertEquals("a_faire", stored.status)
+            assertEquals("2026-12-21", stored.dueLocalDate)
+            // No customer, price, or other team's work on a production tablet.
+            assertTrue(p.store.observeOrders().first().isEmpty())
+            assertTrue(p.store.observePassageRequests().first().isEmpty())
+            // The cursor stops at the item it stored, and nothing more arrives.
+            assertEquals(backend.workItems.single { it.teamCode == "PAT" }.serverSeq, p.db.syncStateDao().get()!!.lastPulledSeq)
+            assertEquals(0, p.engine.syncOnce().received)
+            assertEquals(1, p.db.workItemDao().all().size)
+
+            // Counter tablets keep every team's work items too (one per assigned article and passage).
+            assertEquals(3, a.db.workItemDao().all().size)
+        }
+
+    @Test
     fun withoutABackendNothingIsSentAndStaffAreTold() =
         runBlocking {
             val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also { opened += it }
@@ -206,7 +277,7 @@ class SyncEngineTest {
             val attempts = MemoryUnlockAttemptStore()
             val session = StaffSession(a.db.directoryDao(), attempts, TestFixtures.fixedClock)
 
-            assertTrue(session.unlock(FakeBackend.CAISSIER, "9999") is UnlockResult.Refused)
+            assertTrue(session.unlock(FakeBackend.CAISSIER, "999999") is UnlockResult.Refused)
             assertNull(session.current.value)
             // Production staff get no PIN hash on a counter tablet, so they cannot sign in here.
             assertTrue(session.unlock(FakeBackend.BAKER, FakeBackend.PIN) is UnlockResult.Refused)
@@ -217,8 +288,8 @@ class SyncEngineTest {
             session.lock()
             assertNull(session.current.value)
 
-            repeat(4) { session.unlock(FakeBackend.MANAGER, "0000") }
-            val locked = session.unlock(FakeBackend.MANAGER, "0000") as UnlockResult.Refused
+            repeat(4) { session.unlock(FakeBackend.MANAGER, "000000") }
+            val locked = session.unlock(FakeBackend.MANAGER, "000000") as UnlockResult.Refused
             assertTrue(locked.message.contains("Trop d'essais"))
             // Even the right PIN waits until the pause ends.
             assertTrue(session.unlock(FakeBackend.MANAGER, FakeBackend.PIN) is UnlockResult.Refused)

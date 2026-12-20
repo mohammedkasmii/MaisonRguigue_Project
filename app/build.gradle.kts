@@ -80,6 +80,7 @@ android {
                     "MAISONRGUIG_IT_SUPABASE_KEY",
                     "MAISONRGUIG_IT_TABLET_A",
                     "MAISONRGUIG_IT_TABLET_B",
+                    "MAISONRGUIG_IT_TABLET_P",
                 ).forEach { name -> System.getenv(name)?.let { value -> it.environment(name, value) } }
                 // Print each test result so CI logs show what ran.
                 it.testLogging {

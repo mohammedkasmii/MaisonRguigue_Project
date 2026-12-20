@@ -7,6 +7,7 @@ import com.maisonrguig.app.data.local.OrderEntity
 import com.maisonrguig.app.data.local.OrderLineEntity
 import com.maisonrguig.app.data.local.PassageRequestEntity
 import com.maisonrguig.app.data.local.RecordOrigin
+import com.maisonrguig.app.data.local.WorkItemEntity
 import com.maisonrguig.app.data.local.ReferenceCounterEntity
 import com.maisonrguig.app.data.local.StaffEntity
 import com.maisonrguig.app.data.local.SyncStateEntity
@@ -50,6 +51,7 @@ class SyncEngine(
     private val records = database.localRecordDao()
     private val directory = database.directoryDao()
     private val syncState = database.syncStateDao()
+    private val workItems = database.workItemDao()
 
     val isConfigured: Boolean get() = api != null
 
@@ -186,7 +188,16 @@ class SyncEngine(
                         records.setPassageServerSeq(request.requestId, request.serverSeq)
                     }
                 }
-                // Saved with the records, so a crash cannot skip or repeat a batch.
+                for (item in changes.workItems) {
+                    // Newer server state wins; an older copy never overwrites a newer one.
+                    val known = workItems.byId(item.workItemId)
+                    if (known == null || known.serverSeq < item.serverSeq) {
+                        workItems.upsert(item.toEntity())
+                        if (known == null) received++
+                    }
+                }
+                // Saved with the records, so a crash cannot skip or repeat a batch: every kind of
+                // record in this batch (orders, passage requests, work items) is stored first.
                 val state = syncState.get() ?: SyncStateEntity()
                 syncState.put(state.copy(lastPulledSeq = maxOf(state.lastPulledSeq, changes.lastSeq)))
             }
@@ -245,6 +256,22 @@ private fun RemoteOrderLineDto.toEntity(orderId: String) =
         instructions = instructions,
         teamCode = teamCode,
         assignedByStaffId = assignedByStaffId,
+    )
+
+private fun RemoteWorkItemDto.toEntity() =
+    WorkItemEntity(
+        id = workItemId,
+        sourceType = sourceType,
+        sourceReference = sourceReference,
+        teamCode = teamCode,
+        articleName = articleName,
+        quantityMilli = quantityMilli,
+        unit = unit,
+        instructions = instructions,
+        dueLocalDate = dueLocalDate,
+        dueLocalTime = dueLocalTime,
+        status = status,
+        serverSeq = serverSeq,
     )
 
 private fun RemotePassageDto.toEntity() =
