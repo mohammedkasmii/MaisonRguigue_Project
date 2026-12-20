@@ -33,3 +33,11 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
+
+      - name: Check Room schemas are committed
+        run: |
+          if [ -n "$(git status --porcelain -- app/schemas/)" ]; then
+            git status --short -- app/schemas/
+            echo "::error::Room schemas changed during the build. Commit the generated app/schemas/ files."
+            exit 1
+          fi
