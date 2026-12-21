@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Upgrades a real version-1 database and opens it with the current Room code. Room checks every
+ * Upgrades real version-1 and version-2 databases and opens them with the current Room code. Room checks every
  * table against the current schema when it opens, so a migration that leaves any difference fails.
  */
 @RunWith(AndroidJUnit4::class)
@@ -69,6 +69,44 @@ class MigrationTest {
                 // The banner must not count it as sent, waiting, or refused by the server.
                 val counts = db.outboxDao().observeCounts().first()
                 assertEquals(OutboxCounts(pending = 0, rejected = 0, localOnly = 1), counts)
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun version2OrdersSurviveTheUpgradeToVersion3AndWorkIsDownloadedAgain() {
+        SyncedV2Database.create(context, fileName)
+
+        val db = AppDatabase.open(context, fileName)
+        try {
+            runBlocking {
+                val records = db.localRecordDao()
+                val order = records.order(SyncedV2Database.ORDER_ID)!!
+                assertEquals("A-0007", order.reference)
+                assertEquals(43_075L, order.totalCentimes)
+                assertEquals("staff-1", order.takenByStaffId)
+                assertNull(order.collectedAtEpochMs)
+                assertNull(order.collectedByStaffId)
+                assertNull(order.collectionOverrideReason)
+
+                // Existing lines keep their agreed price; they were typed by hand, not from a catalogue.
+                val lines = records.orderLines(SyncedV2Database.ORDER_ID)
+                assertEquals(listOf(25_000L, 12_050L), lines.map { it.unitPriceCentimes })
+                assertTrue(lines.all { it.catalogueItemId == null })
+
+                // Work items lacked the link to their order line: they are cleared and the next sync
+                // downloads everything again from the start, with the catalogue (new in version 3).
+                assertTrue(db.workItemDao().all().isEmpty())
+                assertTrue(db.catalogueDao().all().isEmpty())
+                assertEquals(0L, db.syncStateDao().get()!!.lastPulledSeq)
+                assertEquals("tablet-id-A", records.deviceSettings()!!.serverTabletId)
+
+                val summary = LocalRecordStore(db).observeOrders().first().single()
+                assertEquals(2, summary.assignedCount)
+                assertEquals(0, summary.doneCount)
+                assertEquals("Karim Exemple", summary.takenByName)
             }
         } finally {
             db.close()

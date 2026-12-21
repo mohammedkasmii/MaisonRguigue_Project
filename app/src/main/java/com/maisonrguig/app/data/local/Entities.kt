@@ -59,6 +59,11 @@ data class OrderEntity(
     @ColumnInfo(defaultValue = RecordOrigin.LOCAL) val origin: String = RecordOrigin.LOCAL,
     /** Server change number once known; null while only on this tablet. */
     val serverSeq: Long? = null,
+    /** Set when the order is marked "récupérée" (v3, from the server). */
+    val collectedAtEpochMs: Long? = null,
+    val collectedByStaffId: String? = null,
+    /** Why it was handed over before all its production work was finished, if it was. */
+    val collectionOverrideReason: String? = null,
 )
 
 @Entity(
@@ -86,6 +91,11 @@ data class OrderLineEntity(
     val teamCode: String?,
     /** Who assigned the team; set whenever teamCode is set (v2). */
     val assignedByStaffId: String? = null,
+    /**
+     * Catalogue article the line was chosen from (v3); null for a manual article. The line's own
+     * name and agreed price are what was agreed: catalogue changes never rewrite them.
+     */
+    val catalogueItemId: String? = null,
 )
 
 /** Shop-display production request (*passage*): no customer, no price. */
@@ -163,7 +173,10 @@ data class TeamEntity(
  * Production work downloaded from the server (one per assigned order article or passage request).
  * Production tablets receive only their teams' items, with no customer, price, or payment data.
  */
-@Entity(tableName = "work_items", indices = [Index(value = ["teamCode", "status"])])
+@Entity(
+    tableName = "work_items",
+    indices = [Index(value = ["teamCode", "status"]), Index(value = ["sourceId"])],
+)
 data class WorkItemEntity(
     @PrimaryKey val id: String,
     /** order_item or passage. */
@@ -179,6 +192,29 @@ data class WorkItemEntity(
     val dueLocalTime: String?,
     /** a_faire, en_preparation or termine (server values). */
     val status: String,
+    val serverSeq: Long,
+    /** The order line or passage request this work is for (v3). */
+    val sourceId: String? = null,
+    val completedAtEpochMs: Long? = null,
+    val completedByStaffId: String? = null,
+)
+
+/**
+ * Article catalogue downloaded from the server (counter tablets only: it holds prices). Kept on
+ * the tablet so an order taken offline can use the articles downloaded before (v3).
+ */
+@Entity(tableName = "catalogue_items")
+data class CatalogueItemEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val category: String?,
+    val unit: String,
+    /** A suggestion: the agreed price is entered on each order line. */
+    val suggestedUnitPriceCentimes: Long,
+    val defaultTeamCode: String?,
+    val active: Boolean,
+    /** Server revision; an edit names it so a concurrent change is refused, not overwritten. */
+    val revision: Int,
     val serverSeq: Long,
 )
 
@@ -203,12 +239,19 @@ object RecordOrigin {
     const val REMOTE = "REMOTE"
 }
 
-/** Lifecycle values from PROJECT_PLAN.md §3.2. Only CONFIRMEE is used in this PR. */
+/** Lifecycle values from PROJECT_PLAN.md §3.2, stored in upper case (server values in lower case). */
 object OrderLifecycle {
     const val CONFIRMEE = "CONFIRMEE"
+    const val RECUPEREE = "RECUPEREE"
+    const val ANNULEE = "ANNULEE"
+    const val NON_RECUPEREE = "NON_RECUPEREE"
 }
 
-/** Work states from PROJECT_PLAN.md §3.2 (à faire → en préparation → terminé). */
+/**
+ * Work states from PROJECT_PLAN.md §3.2 (à faire → en préparation → terminé). Passage requests
+ * store A_FAIRE locally; downloaded work items keep the server's lower-case values.
+ */
 object WorkStatus {
     const val A_FAIRE = "A_FAIRE"
+    const val SERVER_DONE = "termine"
 }

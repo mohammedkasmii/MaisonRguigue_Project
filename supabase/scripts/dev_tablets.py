@@ -186,6 +186,10 @@ def smoke_test(env: dict[str, str]) -> int:
     checks.check(status == 200 and work.get("orders") == [], "the production tablet receives no orders", work)
     checks.check([item["teamCode"] for item in mine] == ["PAT"], "it receives only its team's article")
     checks.check("Client Fictif" not in json.dumps(work), "its data contains no customer name")
+    checks.check(work.get("catalogueItems") == [], "it receives no catalogue", work.get("catalogueItems"))
+    checks.check("Centimes" not in json.dumps(work), "its data contains no price")
+    names = {item["name"] for item in pulled.get("catalogueItems", [])} if isinstance(pulled, dict) else set()
+    checks.check("Croissant" in names, "a counter tablet receives the fictional catalogue from seed.sql")
 
     rejected_payload = order_payload(code_a, f"{code_a}-0002", PRODUCTION_PAT_ID)
     status, rejected = rpc(

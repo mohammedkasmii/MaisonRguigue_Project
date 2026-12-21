@@ -1,5 +1,7 @@
 package com.maisonrguig.app.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +10,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -36,17 +39,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.maisonrguig.app.data.OrderListItem
-import com.maisonrguig.app.data.PassageListItem
+import com.maisonrguig.app.data.local.CatalogueItemEntity
+import com.maisonrguig.app.data.local.TeamEntity
 import com.maisonrguig.app.domain.Amounts
 import com.maisonrguig.app.domain.BAKERY_TIME_ZONE
 import com.maisonrguig.app.domain.DraftValidator
 import com.maisonrguig.app.domain.OrderDraft
 import com.maisonrguig.app.domain.OrderLineDraft
+import com.maisonrguig.app.domain.OrderSearch
 import com.maisonrguig.app.domain.PassageDraft
 import com.maisonrguig.app.domain.Permission
 import com.maisonrguig.app.domain.StaffMember
@@ -59,7 +64,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val tabletState by viewModel.tabletState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
 
-    Scaffold { padding ->
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (val state = tabletState) {
                 TabletState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -131,41 +136,114 @@ private fun TabletSetup(isSaving: Boolean, feedback: FormFeedback?, onSubmit: (S
 
 private enum class FormMode { ORDER, PASSAGE }
 
+/** What the left-hand menu offers; each role sees only its own sections (PROJECT_PLAN.md §8). */
+private enum class HomeSection { DASHBOARD, NEW, PASSAGES, CATALOGUE }
+
+private fun sectionsFor(staff: StaffMember): List<HomeSection> =
+    buildList {
+        if (staff.may(Permission.CREATE_ORDER)) add(HomeSection.DASHBOARD)
+        if (staff.may(Permission.CREATE_ORDER) || staff.may(Permission.CREATE_PASSAGE)) add(HomeSection.NEW)
+        if (staff.may(Permission.CREATE_PASSAGE) || staff.may(Permission.COMPLETE_WORK)) add(HomeSection.PASSAGES)
+        if (staff.may(Permission.MANAGE_CATALOGUE)) add(HomeSection.CATALOGUE)
+    }
+
+private fun HomeSection.label(staff: StaffMember): String =
+    when (this) {
+        HomeSection.DASHBOARD -> if (staff.may(Permission.COLLECT_ORDER)) "Tableau de bord" else "Commandes"
+        HomeSection.NEW -> if (staff.may(Permission.CREATE_PASSAGE)) "Nouvelle saisie" else "Nouvelle commande"
+        HomeSection.PASSAGES -> "Production passage"
+        HomeSection.CATALOGUE -> "Catalogue"
+    }
+
 @Composable
 private fun MainContent(viewModel: HomeViewModel, tabletCode: String, staff: StaffMember, isSaving: Boolean) {
-    val orders by viewModel.orders.collectAsStateWithLifecycle()
-    val passages by viewModel.passageRequests.collectAsStateWithLifecycle()
+    val manager: ManagerViewModel = viewModel(factory = ManagerViewModel.Factory)
     val orderFeedback by viewModel.orderFeedback.collectAsStateWithLifecycle()
     val passageFeedback by viewModel.passageFeedback.collectAsStateWithLifecycle()
     val banner by viewModel.syncBanner.collectAsStateWithLifecycle()
     val syncing by viewModel.isSyncing.collectAsStateWithLifecycle()
-    val canOrder = staff.may(Permission.CREATE_ORDER)
-    val canPassage = staff.may(Permission.CREATE_PASSAGE)
+    val catalogue by manager.catalogue.collectAsStateWithLifecycle()
+    val teams by manager.teams.collectAsStateWithLifecycle()
+    // Collected here so customer lookup in the order form always has the current orders.
+    val orders by manager.orders.collectAsStateWithLifecycle()
+    val openOrderId by manager.openOrderId.collectAsStateWithLifecycle()
+    val sections = sectionsFor(staff)
+    var chosen by rememberSaveable { mutableStateOf(HomeSection.DASHBOARD) }
+    // Each section keeps its unsaved state (for example an order draft) while another one is shown.
+    val sectionStates = rememberSaveableStateHolder()
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        StaffBar(tabletCode = tabletCode, staff = staff, onSwitch = viewModel::lockStaff)
+        StaffBar(
+            tabletCode = tabletCode,
+            staff = staff,
+            onSwitch = {
+                manager.closeOrder()
+                viewModel.lockStaff()
+            },
+        )
         SyncBannerView(banner = banner, isSyncing = syncing, onSyncNow = viewModel::syncNow)
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            if (canOrder || canPassage) {
-                FormsPane(
-                    isSaving = isSaving,
-                    orderFeedback = orderFeedback,
-                    passageFeedback = passageFeedback,
-                    onSaveOrder = viewModel::saveOrder,
-                    onSavePassage = viewModel::savePassageRequest,
-                    allowOrders = canOrder,
-                    allowPassages = canPassage,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Text(
-                    "Votre rôle n'a pas de saisie sur cette tablette. La file de production de votre équipe " +
-                        "arrive dans une prochaine version ; en attendant, le manager vous transmet le travail.",
-                    modifier = Modifier.weight(1f),
-                )
+        if (sections.isEmpty()) {
+            Text(
+                "Votre rôle n'a pas de saisie sur cette tablette. La file de production de votre équipe " +
+                    "arrive dans une prochaine version ; en attendant, le manager vous transmet le travail.",
+            )
+            return@Column
+        }
+        val section = if (chosen in sections) chosen else sections.first()
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Column(Modifier.width(220.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                sections.forEach { entry ->
+                    SectionButton(entry.label(staff), selected = entry == section && openOrderId == null) {
+                        manager.closeOrder()
+                        chosen = entry
+                    }
+                }
             }
-            RecordsPane(orders = orders, passages = passages, modifier = Modifier.weight(1f))
+            Box(Modifier.weight(1f).fillMaxSize()) {
+                if (openOrderId != null) {
+                    BackHandler(onBack = manager::closeOrder)
+                    OrderDetailScreen(manager = manager, staff = staff, onBack = manager::closeOrder)
+                } else {
+                    sectionStates.SaveableStateProvider(section.name) {
+                        when (section) {
+                            HomeSection.DASHBOARD -> DashboardScreen(manager, onNewOrder = { chosen = HomeSection.NEW })
+                            HomeSection.NEW ->
+                                FormsPane(
+                                    isSaving = isSaving,
+                                    orderFeedback = orderFeedback,
+                                    passageFeedback = passageFeedback,
+                                    onSaveOrder = viewModel::saveOrder,
+                                    onSavePassage = viewModel::savePassageRequest,
+                                    allowOrders = staff.may(Permission.CREATE_ORDER),
+                                    allowPassages = staff.may(Permission.CREATE_PASSAGE),
+                                    catalogue = catalogue,
+                                    teams = teams,
+                                    knownCustomers = { phone -> knownCustomers(orders, phone) },
+                                    modifier = Modifier.widthIn(max = 980.dp),
+                                )
+                            HomeSection.PASSAGES -> PassageListScreen(manager, staff)
+                            HomeSection.CATALOGUE -> CatalogueScreen(manager)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+    ) {
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
+            Text(label, style = MaterialTheme.typography.titleMedium)
         }
     }
 }
@@ -184,6 +262,9 @@ internal fun FormsPane(
     modifier: Modifier = Modifier,
     allowOrders: Boolean = true,
     allowPassages: Boolean = true,
+    catalogue: List<CatalogueItemEntity> = emptyList(),
+    teams: List<TeamEntity> = emptyList(),
+    knownCustomers: (String) -> List<KnownCustomer> = { emptyList() },
 ) {
     var chosenMode by rememberSaveable { mutableStateOf(if (allowOrders) FormMode.ORDER else FormMode.PASSAGE) }
     // Only modes the signed-in role allows can be shown, even after a staff switch.
@@ -202,8 +283,16 @@ internal fun FormsPane(
         Spacer(Modifier.height(12.dp))
         formStates.SaveableStateProvider(mode.name) {
             when (mode) {
-                FormMode.ORDER -> OrderForm(isSaving = isSaving, feedback = orderFeedback, onSave = onSaveOrder)
-                FormMode.PASSAGE -> PassageForm(isSaving = isSaving, feedback = passageFeedback, onSave = onSavePassage)
+                FormMode.ORDER ->
+                    OrderForm(
+                        isSaving = isSaving,
+                        feedback = orderFeedback,
+                        onSave = onSaveOrder,
+                        catalogue = catalogue,
+                        teams = teams,
+                        knownCustomers = knownCustomers,
+                    )
+                FormMode.PASSAGE -> PassageForm(isSaving = isSaving, feedback = passageFeedback, onSave = onSavePassage, teams = teams)
             }
         }
     }
@@ -218,26 +307,59 @@ private fun ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Customer order entry. Articles come from the downloaded catalogue (works offline) or are typed
+ * by hand; a manual article is never added to the catalogue. The catalogue price is only a
+ * suggestion: the agreed price stays editable, and the team defaults to the article's team.
+ */
 @Composable
-internal fun OrderForm(isSaving: Boolean, feedback: FormFeedback?, onSave: (OrderDraft, () -> Unit) -> Unit) {
+internal fun OrderForm(
+    isSaving: Boolean,
+    feedback: FormFeedback?,
+    onSave: (OrderDraft, () -> Unit) -> Unit,
+    catalogue: List<CatalogueItemEntity> = emptyList(),
+    teams: List<TeamEntity> = emptyList(),
+    knownCustomers: (String) -> List<KnownCustomer> = { emptyList() },
+) {
     // rememberSaveable keeps the unsaved draft, with every article line, across rotation.
     var draft by rememberSaveable(stateSaver = OrderDraftSaver) { mutableStateOf(OrderDraft()) }
+    var pickingFor by rememberSaveable { mutableStateOf(-1) }
+    val activeCatalogue = catalogue.filter { it.active }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { draft = fictionalOrder() }) { Text("Remplir avec un exemple fictif") }
-        Field("Nom complet du client", draft.customerName) { draft = draft.copy(customerName = it) }
         Field("Téléphone", draft.customerPhone, KeyboardType.Phone) { draft = draft.copy(customerPhone = it) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val matches = knownCustomers(draft.customerPhone).filter { it.name != draft.customerName.trim() }
+        if (matches.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Client connu :", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                matches.take(3).forEach { customer ->
+                    OutlinedButton(onClick = { draft = draft.copy(customerName = customer.name) }) {
+                        Text("${customer.name} (${customer.orderCount} commande(s))")
+                    }
+                }
+            }
+        }
+        Field("Nom complet du client", draft.customerName) { draft = draft.copy(customerName = it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Field("Date de retrait (JJ/MM/AAAA)", draft.pickupDate, modifier = Modifier.weight(1f)) {
                 draft = draft.copy(pickupDate = it)
             }
+            val today = LocalDate.now(ZoneId.of(BAKERY_TIME_ZONE))
+            TextButton(onClick = { draft = draft.copy(pickupDate = today.format(DraftValidator.DATE_FORMAT)) }) { Text("Aujourd'hui") }
+            TextButton(onClick = { draft = draft.copy(pickupDate = today.plusDays(1).format(DraftValidator.DATE_FORMAT)) }) { Text("Demain") }
             Field("Heure (HH:MM)", draft.pickupTime, modifier = Modifier.weight(1f)) { draft = draft.copy(pickupTime = it) }
         }
         Field("Description", draft.description, singleLine = false) { draft = draft.copy(description = it) }
 
         draft.lines.forEachIndexed { index, line ->
             HorizontalDivider()
-            Text("Article ${index + 1}", style = MaterialTheme.typography.titleSmall)
-            OrderLineFields(line) { updated ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Article ${index + 1}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                if (activeCatalogue.isNotEmpty()) {
+                    OutlinedButton(onClick = { pickingFor = index }) { Text("Choisir dans le catalogue") }
+                }
+            }
+            OrderLineFields(line, catalogue, teams) { updated ->
                 draft = draft.copy(lines = draft.lines.toMutableList().also { it[index] = updated })
             }
             if (draft.lines.size > 1) {
@@ -247,19 +369,79 @@ internal fun OrderForm(isSaving: Boolean, feedback: FormFeedback?, onSave: (Orde
             }
         }
         TextButton(onClick = { draft = draft.copy(lines = draft.lines + OrderLineDraft()) }) { Text("+ Ajouter un article") }
+        draftTotal(draft)?.let { total ->
+            Text("Total de la commande : ${Amounts.formatMad(total)}", style = MaterialTheme.typography.titleLarge)
+        }
         FeedbackText(feedback)
         Button(
             onClick = { onSave(draft) { draft = OrderDraft() } },
             enabled = !isSaving,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         ) {
             Text(if (isSaving) "Enregistrement…" else "Enregistrer la commande")
         }
+        Text(
+            "L'enregistrement fonctionne sans connexion : la commande garde son numéro et sera envoyée dès que possible.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    val target = pickingFor
+    if (target in draft.lines.indices) {
+        CataloguePicker(
+            articles = activeCatalogue,
+            onPick = { item ->
+                pickingFor = -1
+                draft = draft.copy(lines = draft.lines.toMutableList().also { it[target] = it[target].fromCatalogue(item) })
+            },
+            onDismiss = { pickingFor = -1 },
+        )
     }
 }
 
+/** Fills a line from a catalogue article: name, unit, suggested price, and default team, all still editable. */
+private fun OrderLineDraft.fromCatalogue(item: CatalogueItemEntity): OrderLineDraft =
+    copy(
+        articleName = item.name,
+        unit = item.unit,
+        unitPrice = Amounts.formatPrice(item.suggestedUnitPriceCentimes),
+        teamCode = item.defaultTeamCode.orEmpty(),
+        catalogueItemId = item.id,
+        quantity = quantity.ifBlank { "1" },
+    )
+
+/** The total of the lines typed so far, or null while any line is incomplete. */
+private fun draftTotal(draft: OrderDraft): Long? {
+    val totals =
+        draft.lines.filterNot { it.articleName.isBlank() && it.quantity.isBlank() && it.unitPrice.isBlank() }.map { line ->
+            val quantity = Amounts.parseScaled(line.quantity, Amounts.QUANTITY_SCALE)?.takeIf { it > 0 } ?: return null
+            val price = Amounts.parseScaled(line.unitPrice, Amounts.CENTIMES_SCALE) ?: return null
+            Amounts.lineTotalCentimesOrNull(price, quantity) ?: return null
+        }
+    return if (totals.isEmpty()) null else Amounts.sumOrNull(totals)
+}
+
 @Composable
-private fun OrderLineFields(line: OrderLineDraft, onChange: (OrderLineDraft) -> Unit) {
+private fun OrderLineFields(
+    line: OrderLineDraft,
+    catalogue: List<CatalogueItemEntity>,
+    teams: List<TeamEntity>,
+    onChange: (OrderLineDraft) -> Unit,
+) {
+    val linked = catalogue.firstOrNull { it.id == line.catalogueItemId }
+    if (linked != null) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Catalogue : ${linked.name} · prix suggéré ${Amounts.formatMad(linked.suggestedUnitPriceCentimes)} " +
+                    "(le prix convenu reste modifiable)",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { onChange(line.copy(catalogueItemId = "")) }) { Text("Passer en saisie manuelle") }
+        }
+    } else if (line.catalogueItemId.isBlank() && line.articleName.isNotBlank()) {
+        Text("Saisie manuelle : l'article n'est pas ajouté au catalogue.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     Field("Article", line.articleName) { onChange(line.copy(articleName = it)) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Field("Quantité", line.quantity, KeyboardType.Decimal, Modifier.weight(1f)) { onChange(line.copy(quantity = it)) }
@@ -268,14 +450,73 @@ private fun OrderLineFields(line: OrderLineDraft, onChange: (OrderLineDraft) -> 
             onChange(line.copy(unitPrice = it))
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Field("Instructions", line.instructions, modifier = Modifier.weight(2f)) { onChange(line.copy(instructions = it)) }
-        Field("Équipe", line.teamCode, modifier = Modifier.weight(1f)) { onChange(line.copy(teamCode = it)) }
+    val quantity = Amounts.parseScaled(line.quantity, Amounts.QUANTITY_SCALE)?.takeIf { it > 0 }
+    val price = Amounts.parseScaled(line.unitPrice, Amounts.CENTIMES_SCALE)
+    if (quantity != null && price != null) {
+        Amounts.lineTotalCentimesOrNull(price, quantity)?.let { Text("Montant de la ligne : ${Amounts.formatMad(it)}") }
+    }
+    if (teams.isEmpty()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field("Instructions", line.instructions, modifier = Modifier.weight(2f)) { onChange(line.copy(instructions = it)) }
+            Field("Équipe", line.teamCode, modifier = Modifier.weight(1f)) { onChange(line.copy(teamCode = it)) }
+        }
+    } else {
+        Field("Instructions", line.instructions) { onChange(line.copy(instructions = it)) }
+        Text("Équipe responsable", style = MaterialTheme.typography.titleSmall)
+        TeamChips(teams = teams, selected = line.teamCode) { onChange(line.copy(teamCode = it)) }
+    }
+}
+
+/** Active catalogue articles, searchable by name or category. */
+@Composable
+private fun CataloguePicker(articles: List<CatalogueItemEntity>, onPick: (CatalogueItemEntity) -> Unit, onDismiss: () -> Unit) {
+    var filter by rememberSaveable { mutableStateOf("") }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.widthIn(max = 640.dp)) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Choisir un article", style = MaterialTheme.typography.titleLarge)
+                OutlinedTextField(
+                    value = filter,
+                    onValueChange = { filter = it },
+                    label = { Text("Rechercher dans le catalogue") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val shown = articles.filter { OrderSearch.fold(it.name + " " + it.category.orEmpty()).contains(OrderSearch.fold(filter.trim())) }
+                LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(shown, key = { it.id }) { item ->
+                        Surface(
+                            onClick = { onPick(item) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        ) {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        listOfNotNull(item.category, item.unit, item.defaultTeamCode?.let { "équipe $it" }).joinToString(" · "),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(Amounts.formatMad(item.suggestedUnitPriceCentimes))
+                            }
+                        }
+                    }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Annuler") }
+            }
+        }
     }
 }
 
 @Composable
-internal fun PassageForm(isSaving: Boolean, feedback: FormFeedback?, onSave: (PassageDraft, () -> Unit) -> Unit) {
+internal fun PassageForm(
+    isSaving: Boolean,
+    feedback: FormFeedback?,
+    onSave: (PassageDraft, () -> Unit) -> Unit,
+    teams: List<TeamEntity> = emptyList(),
+) {
     var draft by rememberSaveable(stateSaver = PassageDraftSaver) { mutableStateOf(PassageDraft()) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Production pour la vitrine : sans client ni prix.", style = MaterialTheme.typography.bodyMedium)
@@ -284,7 +525,11 @@ internal fun PassageForm(isSaving: Boolean, feedback: FormFeedback?, onSave: (Pa
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Field("Quantité", draft.quantity, KeyboardType.Decimal, Modifier.weight(1f)) { draft = draft.copy(quantity = it) }
             Field("Unité", draft.unit, modifier = Modifier.weight(1f)) { draft = draft.copy(unit = it) }
-            Field("Équipe", draft.teamCode, modifier = Modifier.weight(1f)) { draft = draft.copy(teamCode = it) }
+            if (teams.isEmpty()) Field("Équipe", draft.teamCode, modifier = Modifier.weight(1f)) { draft = draft.copy(teamCode = it) }
+        }
+        if (teams.isNotEmpty()) {
+            Text("Équipe responsable", style = MaterialTheme.typography.titleSmall)
+            TeamChips(teams = teams, selected = draft.teamCode) { draft = draft.copy(teamCode = it) }
         }
         Field("Note", draft.note, singleLine = false) { draft = draft.copy(note = it) }
         FeedbackText(feedback)
@@ -326,61 +571,13 @@ internal fun FeedbackText(feedback: FormFeedback?) {
     }
 }
 
-@Composable
-private fun RecordsPane(orders: List<OrderListItem>, passages: List<PassageListItem>, modifier: Modifier) {
-    LazyColumn(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("Commandes (${orders.size})", style = MaterialTheme.typography.titleMedium) }
-        if (orders.isEmpty()) item { Text("Aucune commande sur cette tablette.") }
-        items(orders, key = { it.id }) { order ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(order.reference, fontWeight = FontWeight.Bold)
-                        SyncBadge(order.syncStatus)
-                    }
-                    Text(order.customerName)
-                    Text("Retrait : ${displayDate(order.pickupLocalDate)} à ${order.pickupLocalTime}")
-                    Text("Total : ${Amounts.formatMad(order.totalCentimes)}")
-                    Text(
-                        "Prise par ${order.takenByName ?: "personne inconnue"} · tablette ${order.tabletCode}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    order.problem?.let { Text(it, color = problemColor(order.syncStatus)) }
-                }
-            }
-        }
-        item {
-            Spacer(Modifier.height(8.dp))
-            Text("Production passage (${passages.size})", style = MaterialTheme.typography.titleMedium)
-        }
-        if (passages.isEmpty()) item { Text("Aucune demande de passage sur cette tablette.") }
-        items(passages, key = { it.id }) { request ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(request.reference, fontWeight = FontWeight.Bold)
-                        SyncBadge(request.syncStatus)
-                    }
-                    Text("${Amounts.formatQuantity(request.quantityMilli)} ${request.unit} · ${request.articleName}")
-                    request.teamCode?.let { Text("Équipe : $it") }
-                    Text(
-                        "Demandée par ${request.createdByName ?: "personne inconnue"} · tablette ${request.tabletCode}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    request.problem?.let { Text(it, color = problemColor(request.syncStatus)) }
-                }
-            }
-        }
-    }
-}
-
 /** A server refusal is an error; a record kept from before the update is only information. */
 @Composable
-private fun problemColor(status: SyncStatus): Color =
+internal fun problemColor(status: SyncStatus): Color =
     if (status == SyncStatus.LOCAL_ONLY) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
 
 @Composable
-private fun SyncBadge(status: SyncStatus) {
+internal fun SyncBadge(status: SyncStatus) {
     val (label, background, foreground) =
         when (status) {
             SyncStatus.LOCAL_PENDING -> Triple("En attente de synchronisation", Color(0xFFFFE0B2), Color(0xFF4E342E))
@@ -394,9 +591,6 @@ private fun SyncBadge(status: SyncStatus) {
         Text(label, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
     }
 }
-
-private fun displayDate(isoDate: String): String =
-    runCatching { LocalDate.parse(isoDate).format(DraftValidator.DATE_FORMAT) }.getOrDefault(isoDate)
 
 private fun fictionalOrder(): OrderDraft {
     val tomorrow = LocalDate.now(ZoneId.of(BAKERY_TIME_ZONE)).plusDays(1)

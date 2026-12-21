@@ -1,6 +1,7 @@
 package com.maisonrguig.app.sync
 
 import com.maisonrguig.app.data.local.AppDatabase
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
@@ -9,6 +10,11 @@ import java.security.MessageDigest
 object CommandTypes {
     const val CREATE_ORDER = "CREATE_ORDER"
     const val CREATE_PASSAGE_REQUEST = "CREATE_PASSAGE_REQUEST"
+
+    /** Sent at once, with a connection (manager demo): catalogue edits, work completion, collection. */
+    const val UPSERT_CATALOGUE_ITEM = "UPSERT_CATALOGUE_ITEM"
+    const val COMPLETE_WORK = "COMPLETE_WORK"
+    const val COLLECT_ORDER = "COLLECT_ORDER"
 }
 
 object AggregateTypes {
@@ -71,6 +77,8 @@ data class OrderLinePayload(
     val lineTotalCentimes: Long,
     val instructions: String?,
     val teamCode: String?,
+    /** Catalogue article the line was chosen from; null for a manual article. */
+    val catalogueItemId: String? = null,
 )
 
 @Serializable
@@ -108,8 +116,56 @@ data class CreatePassagePayload(
     val createdAtEpochMs: Long,
 )
 
+/** Creates (baseRevision 0) or changes a catalogue article; the server refuses a stale revision. */
+@Serializable
+data class UpsertCataloguePayload(
+    val schemaVersion: Int = PAYLOAD_SCHEMA_VERSION,
+    val tabletCode: String,
+    val actorStaffId: String,
+    val itemId: String,
+    val baseRevision: Int,
+    val name: String,
+    val category: String?,
+    val unit: String,
+    val suggestedUnitPriceCentimes: Long,
+    val defaultTeamCode: String?,
+    val active: Boolean,
+    val actionAtEpochMs: Long,
+)
+
+/** The team finished one order article (sourceType order_item, sourceId = line ID) or passage request. */
+@Serializable
+data class CompleteWorkPayload(
+    val schemaVersion: Int = PAYLOAD_SCHEMA_VERSION,
+    val tabletCode: String,
+    val actorStaffId: String,
+    val sourceType: String,
+    val sourceId: String,
+    val actionAtEpochMs: Long,
+)
+
+/** The customer collected the order. [overrideReason] is required while production work is unfinished. */
+@Serializable
+data class CollectOrderPayload(
+    val schemaVersion: Int = PAYLOAD_SCHEMA_VERSION,
+    val tabletCode: String,
+    val actorStaffId: String,
+    val orderId: String,
+    val overrideReason: String?,
+    val actionAtEpochMs: Long,
+)
+
+object WorkSourceTypes {
+    const val ORDER_ITEM = "order_item"
+    const val PASSAGE = "passage"
+}
+
 object CommandJson {
     private val json = Json { encodeDefaults = true }
+
+    fun <T> encode(serializer: KSerializer<T>, payload: T): String = json.encodeToString(serializer, payload)
+
+    fun <T> decode(serializer: KSerializer<T>, payloadJson: String): T = json.decodeFromString(serializer, payloadJson)
 
     fun encode(payload: CreateOrderPayload): String = json.encodeToString(CreateOrderPayload.serializer(), payload)
 

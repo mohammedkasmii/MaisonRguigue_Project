@@ -9,6 +9,7 @@ select * from no_plan();
 select ok(not has_function_privilege('anon', 'public.submit_command(uuid,text,jsonb)', 'execute'), 'anon cannot submit commands');
 select ok(not has_function_privilege('anon', 'public.pull_changes(bigint,integer)', 'execute'), 'anon cannot pull changes');
 select ok(not has_function_privilege('anon', 'public.pull_directory()', 'execute'), 'anon cannot pull the staff directory');
+select ok(not has_function_privilege('anon', 'public.order_history(uuid,uuid)', 'execute'), 'anon cannot read an order history');
 
 select ok(has_function_privilege('authenticated', 'public.submit_command(uuid,text,jsonb)', 'execute'), 'tablets can submit commands');
 select ok(has_function_privilege('authenticated', 'public.pull_changes(bigint,integer)', 'execute'), 'tablets can pull changes');
@@ -45,8 +46,8 @@ select is(
       and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
     order by 1
   ),
-  array['pull_changes', 'pull_directory', 'submit_command'],
-  'tablets can execute exactly the three tablet functions'
+  array['order_history', 'pull_changes', 'pull_directory', 'submit_command'],
+  'tablets can execute exactly the four tablet functions'
 );
 
 select ok(not has_schema_privilege('anon', 'app', 'usage'), 'anon cannot use the private schema');

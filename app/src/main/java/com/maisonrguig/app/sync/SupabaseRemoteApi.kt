@@ -22,7 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-/** Calls the three tablet functions of the shared backend through supabase-kt 3.9. */
+/** Calls the four tablet functions of the shared backend through supabase-kt 3.9. */
 class SupabaseRemoteApi(
     supabaseUrl: String,
     supabaseKey: String,
@@ -83,6 +83,15 @@ class SupabaseRemoteApi(
                 put("p_limit", limit)
             }
         return RemoteJson.decodeFromString(ChangesDto.serializer(), call { client.postgrest.rpc("pull_changes", parameters).data })
+    }
+
+    override suspend fun orderHistory(orderId: String, actorStaffId: String): HistoryResponseDto {
+        val parameters =
+            buildJsonObject {
+                put("p_order_id", orderId)
+                put("p_actor_staff_id", actorStaffId)
+            }
+        return RemoteJson.decodeFromString(HistoryResponseDto.serializer(), call { client.postgrest.rpc("order_history", parameters).data })
     }
 
     /** Turns SDK and network failures into a [RemoteProblem] with a French explanation. */

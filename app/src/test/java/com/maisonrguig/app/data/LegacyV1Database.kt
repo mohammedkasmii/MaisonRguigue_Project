@@ -2,11 +2,6 @@ package com.maisonrguig.app.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import java.io.File
 
 /**
  * Writes a database exactly as the first released schema (version 1) left it, from the committed
@@ -18,19 +13,9 @@ object LegacyV1Database {
     const val COMMAND_ID = "cmd-1"
 
     fun create(context: Context, fileName: String) {
-        val schema =
-            Json.parseToJsonElement(File("schemas/com.maisonrguig.app.data.local.AppDatabase/1.json").readText())
-                .jsonObject.getValue("database").jsonObject
         val file = context.getDatabasePath(fileName).apply { parentFile?.mkdirs() }
         SQLiteDatabase.openOrCreateDatabase(file, null).use { sqlite ->
-            for (entity in schema.getValue("entities").jsonArray) {
-                val table = entity.jsonObject.getValue("tableName").jsonPrimitive.content
-                sqlite.execSQL(entity.jsonObject.getValue("createSql").jsonPrimitive.content.replace("\${TABLE_NAME}", table))
-                entity.jsonObject["indices"]?.jsonArray?.forEach { index ->
-                    sqlite.execSQL(index.jsonObject.getValue("createSql").jsonPrimitive.content.replace("\${TABLE_NAME}", table))
-                }
-            }
-            schema.getValue("setupQueries").jsonArray.forEach { sqlite.execSQL(it.jsonPrimitive.content) }
+            CommittedSchema.createTables(sqlite, version = 1)
 
             sqlite.execSQL("INSERT INTO device_settings (id, tabletCode, provisionedAtEpochMs) VALUES (1, 'A', 1797000000000)")
             sqlite.execSQL("INSERT INTO reference_counters (kind, lastValue) VALUES ('order', 1)")

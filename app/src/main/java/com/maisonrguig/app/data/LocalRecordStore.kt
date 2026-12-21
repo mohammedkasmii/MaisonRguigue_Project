@@ -2,6 +2,8 @@ package com.maisonrguig.app.data
 
 import androidx.room.withTransaction
 import com.maisonrguig.app.data.local.AppDatabase
+import com.maisonrguig.app.data.local.CatalogueItemEntity
+import com.maisonrguig.app.data.local.TeamEntity
 import com.maisonrguig.app.data.local.DeviceSettingsEntity
 import com.maisonrguig.app.data.local.OrderEntity
 import com.maisonrguig.app.data.local.OrderLifecycle
@@ -25,6 +27,7 @@ import com.maisonrguig.app.sync.OrderLinePayload
 import com.maisonrguig.app.sync.OutboxStatus
 import com.maisonrguig.app.sync.SyncStatus
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import java.time.Clock
 import java.time.format.DateTimeFormatter
@@ -55,6 +58,9 @@ data class OrderListItem(
     val id: String,
     val reference: String,
     val customerName: String,
+    val customerPhone: String,
+    /** OrderLifecycle value (CONFIRMEE, RECUPEREE, ...). */
+    val lifecycleState: String,
     val pickupLocalDate: String,
     val pickupLocalTime: String,
     val totalCentimes: Long,
@@ -64,6 +70,9 @@ data class OrderListItem(
     val takenByName: String?,
     /** The server's French explanation when the upload was refused. */
     val problem: String?,
+    /** Production progress, kept apart from collection: articles assigned to a team, and finished. */
+    val assignedCount: Int = 0,
+    val doneCount: Int = 0,
 )
 
 data class PassageListItem(
@@ -77,7 +86,31 @@ data class PassageListItem(
     val tabletCode: String,
     val createdByName: String?,
     val problem: String?,
+    /** Server work status (a_faire, termine...); null until the work item is downloaded. */
+    val workStatus: String? = null,
 )
+
+/** Everything the order detail screen shows, from this tablet's database. */
+data class OrderDetail(
+    val order: OrderEntity,
+    val syncStatus: SyncStatus,
+    val problem: String?,
+    val takenByName: String?,
+    val collectedByName: String?,
+    val lines: List<OrderLineDetail>,
+)
+
+data class OrderLineDetail(
+    val line: OrderLineEntity,
+    val assignedByName: String?,
+    /** Server work status; null while the order is not uploaded or the line has no team. */
+    val workStatus: String?,
+    val workCompletedAtEpochMs: Long?,
+    val workCompletedByName: String?,
+) {
+    val needsProduction: Boolean get() = line.teamCode != null
+    val isDone: Boolean get() = workStatus == WorkStatus.SERVER_DONE
+}
 
 /**
  * Local source of truth for records created on this tablet.
@@ -164,6 +197,7 @@ class LocalRecordStore(
                         instructions = line.instructions,
                         teamCode = line.teamCode,
                         assignedByStaffId = line.teamCode?.let { actorStaffId },
+                        catalogueItemId = line.catalogueItemId,
                     )
                 }
             val entity =
@@ -210,6 +244,7 @@ class LocalRecordStore(
                                     lineTotalCentimes = line.lineTotalCentimes,
                                     instructions = line.instructions,
                                     teamCode = line.teamCode,
+                                    catalogueItemId = line.catalogueItemId,
                                 )
                             },
                     ),
@@ -269,6 +304,8 @@ class LocalRecordStore(
                     id = row.id,
                     reference = row.reference,
                     customerName = row.customerName,
+                    customerPhone = row.customerPhone,
+                    lifecycleState = row.lifecycleState,
                     pickupLocalDate = row.pickupLocalDate,
                     pickupLocalTime = row.pickupLocalTime,
                     totalCentimes = row.totalCentimes,
@@ -276,6 +313,8 @@ class LocalRecordStore(
                     tabletCode = row.tabletCode,
                     takenByName = row.takenByName,
                     problem = row.outboxErrorMessage?.takeIf { row.outboxStatus == OutboxStatus.REJECTED.name },
+                    assignedCount = row.assignedCount,
+                    doneCount = row.doneCount,
                 )
             }
         }
@@ -294,9 +333,41 @@ class LocalRecordStore(
                     tabletCode = row.tabletCode,
                     createdByName = row.createdByName,
                     problem = row.outboxErrorMessage?.takeIf { row.outboxStatus == OutboxStatus.REJECTED.name },
+                    workStatus = row.workStatus,
                 )
             }
         }
+
+    /** One order with its lines; null if this tablet does not have it. */
+    fun observeOrderDetail(orderId: String): Flow<OrderDetail?> =
+        combine(records.observeOrderDetail(orderId), records.observeOrderLineDetails(orderId)) { row, lines ->
+            row?.let {
+                OrderDetail(
+                    order = it.order,
+                    syncStatus = SyncStatus.fromOutboxStatus(it.outboxStatus, it.outboxErrorCode),
+                    problem = it.outboxErrorMessage?.takeIf { _ -> it.outboxStatus == OutboxStatus.REJECTED.name },
+                    takenByName = it.takenByName,
+                    collectedByName = it.collectedByName,
+                    lines =
+                        lines.map { line ->
+                            OrderLineDetail(
+                                line = line.line,
+                                assignedByName = line.assignedByName,
+                                workStatus = line.workStatus,
+                                workCompletedAtEpochMs = line.workCompletedAtEpochMs,
+                                workCompletedByName = line.workCompletedByName,
+                            )
+                        },
+                )
+            }
+        }
+
+    /** The downloaded catalogue, active articles first. */
+    fun observeCatalogue(): Flow<List<CatalogueItemEntity>> = database.catalogueDao().observeAll()
+
+    fun observeTeams(): Flow<List<TeamEntity>> = database.directoryDao().observeTeams()
+
+    suspend fun tabletCode(): String = requireTabletCode()
 
     private suspend fun requireTabletCode(): String =
         records.deviceSettings()?.tabletCode ?: throw TabletNotProvisionedException()

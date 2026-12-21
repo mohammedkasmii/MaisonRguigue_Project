@@ -12,8 +12,25 @@ class SyncMessagesTest {
         SyncBanner(configured = true, pending = pending, rejected = rejected, lastSuccessAtEpochMs = null, problem = null, localOnly = localOnly)
 
     @Test
-    fun everythingSentSaysSo() {
-        assertEquals(listOf(BannerLine("Tous les enregistrements de cette tablette sont envoyés.")), syncBannerLines(banner()))
+    fun everythingAcceptedSaysSo() {
+        assertEquals(
+            listOf(BannerLine("Tous les enregistrements de cette tablette ont été acceptés par le serveur.")),
+            syncBannerLines(banner()),
+        )
+    }
+
+    @Test
+    fun aRefusedRecordAloneIsNotCalledSentOrAccepted() {
+        val lines = syncBannerLines(banner(rejected = 1))
+        val text = lines.joinToString("\n") { it.text }
+        assertFalse(text.contains("envoyés"))
+        assertFalse(text.contains("acceptés"))
+        assertEquals(BannerLine("Aucun enregistrement n'attend l'envoi."), lines.first())
+        assertEquals(
+            BannerLine("1 enregistrement refusé par le serveur : voir « $NEEDS_ATTENTION_LABEL » dans la liste.", isError = true),
+            lines[1],
+        )
+        assertEquals(2, lines.size)
     }
 
     @Test

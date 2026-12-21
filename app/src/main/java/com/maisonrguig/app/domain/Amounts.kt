@@ -70,8 +70,10 @@ object Amounts {
         }
 
     /** French display: 12050 -> "120,50 MAD". */
-    fun formatMad(centimes: Long): String =
-        BigDecimal.valueOf(centimes, CENTIMES_SCALE).toPlainString().replace('.', ',') + " MAD"
+    fun formatMad(centimes: Long): String = formatPrice(centimes) + " MAD"
+
+    /** A price as staff type it: 12050 -> "120,50". */
+    fun formatPrice(centimes: Long): String = BigDecimal.valueOf(centimes, CENTIMES_SCALE).toPlainString().replace('.', ',')
 
     /** French display of a quantity: 1500 -> "1,5"; 30000 -> "30". */
     fun formatQuantity(quantityMilli: Long): String {
