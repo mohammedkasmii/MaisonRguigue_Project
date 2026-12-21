@@ -8,7 +8,8 @@ object PhoneNumbers {
         val digits = raw.filter(Char::isDigit)
         return when {
             digits.startsWith("00212") && digits.length > 5 -> "0" + digits.drop(5)
-            digits.startsWith("212") && digits.length == 12 -> "0" + digits.drop(3)
+            // "+212…" even while still being typed; a bare "212" only as a full 12-digit number.
+            digits.startsWith("212") && (raw.trimStart().startsWith("+") || digits.length == 12) -> "0" + digits.drop(3)
             else -> digits
         }
     }

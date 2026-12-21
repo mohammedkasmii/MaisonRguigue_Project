@@ -12,6 +12,8 @@ class SearchTest {
         assertEquals("0600000000", PhoneNumbers.normalize("00212600000000"))
         assertEquals("0600000000", PhoneNumbers.normalize("06.00.00.00.00"))
         assertEquals("0600000000", PhoneNumbers.normalize("0600000000"))
+        assertEquals("0661", PhoneNumbers.normalize("+212 661"))
+        assertEquals("212661", PhoneNumbers.normalize("212661"))
     }
 
     @Test

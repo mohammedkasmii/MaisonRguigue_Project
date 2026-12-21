@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.maisonrguig.app.data.local.CatalogueItemEntity
 import com.maisonrguig.app.data.local.TeamEntity
@@ -157,7 +156,7 @@ private fun HomeSection.label(staff: StaffMember): String =
 
 @Composable
 private fun MainContent(viewModel: HomeViewModel, tabletCode: String, staff: StaffMember, isSaving: Boolean) {
-    val manager: ManagerViewModel = viewModel(factory = ManagerViewModel.Factory)
+    val manager: ManagerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = ManagerViewModel.Factory)
     val orderFeedback by viewModel.orderFeedback.collectAsStateWithLifecycle()
     val passageFeedback by viewModel.passageFeedback.collectAsStateWithLifecycle()
     val banner by viewModel.syncBanner.collectAsStateWithLifecycle()

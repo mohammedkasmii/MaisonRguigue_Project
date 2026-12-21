@@ -8,7 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Clock
-import java.time.Instant
+import java.time.ZoneId
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
@@ -40,17 +40,24 @@ class DashboardTest {
         doneCount = done,
     )
 
-    private fun nowAt(utc: String): LocalDateTime = Dashboard.now(Clock.fixed(Instant.parse(utc), ZoneOffset.UTC))
+    /** The tablet clock is UTC-based; the dashboard must convert it with the Africa/Casablanca rules. */
+    private fun clockAtOujda(local: LocalDateTime): Clock =
+        Clock.fixed(local.atZone(ZoneId.of("Africa/Casablanca")).toInstant(), ZoneOffset.UTC)
 
     @Test
-    fun todayFollowsCasablancaNotUtc() {
-        // 23:30 UTC on 21 December is already 00:30 on 22 December in Oujda (UTC+1).
-        val now = nowAt("2026-12-21T23:30:00Z")
+    fun todayFollowsCasablancaNotTheDeviceOrUtc() {
+        // Half an hour after midnight in Oujda, whatever the UTC date is at that instant.
+        val now = Dashboard.now(clockAtOujda(LocalDateTime.of(2026, 12, 22, 0, 30)))
         assertEquals(LocalDateTime.of(2026, 12, 22, 0, 30), now)
-        val tomorrowInUtc = order("A-0001", "2026-12-22", "10:00")
+        // A tablet set to another time zone still sees Oujda's date.
+        val tokyo = Clock.fixed(clockAtOujda(LocalDateTime.of(2026, 12, 22, 0, 30)).instant(), ZoneId.of("Asia/Tokyo"))
+        assertEquals(now, Dashboard.now(tokyo))
+        // Same check in July, when the offset rules may differ.
+        assertEquals(LocalDateTime.of(2026, 7, 1, 0, 30), Dashboard.now(clockAtOujda(LocalDateTime.of(2026, 7, 1, 0, 30))))
+        val todayLocal = order("A-0001", "2026-12-22", "10:00")
         val yesterdayLocal = order("A-0002", "2026-12-21", "18:00")
-        assertTrue(Dashboard.inBucket(tomorrowInUtc, DashboardBucket.TODAY, now))
-        assertFalse(Dashboard.inBucket(tomorrowInUtc, DashboardBucket.UPCOMING, now))
+        assertTrue(Dashboard.inBucket(todayLocal, DashboardBucket.TODAY, now))
+        assertFalse(Dashboard.inBucket(todayLocal, DashboardBucket.UPCOMING, now))
         assertFalse(Dashboard.inBucket(yesterdayLocal, DashboardBucket.TODAY, now))
         assertTrue(Dashboard.inBucket(yesterdayLocal, DashboardBucket.OVERDUE, now))
     }

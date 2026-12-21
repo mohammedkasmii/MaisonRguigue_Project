@@ -7,10 +7,12 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class HistoryTextTest {
-    private val at = Instant.parse("2026-12-21T13:03:00Z").toEpochMilli()
+    /** 14:03 in Oujda, whatever the UTC offset that day. */
+    private val at = ZonedDateTime.of(2026, 12, 21, 14, 3, 0, 0, ZoneId.of("Africa/Casablanca")).toInstant().toEpochMilli()
 
     private fun event(type: String, receivedLaterMs: Long = 0, details: Map<String, Any?> = emptyMap()) =
         HistoryEventDto(
