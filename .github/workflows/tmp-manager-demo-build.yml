@@ -1,0 +1,39 @@
+# TEMPORARY: builds this branch on push and uploads the Room schemas Room generates, so the v4
+# schema can be reviewed and committed. Deleted before the fix is pushed for review.
+name: Temporary manager demo build
+
+on:
+  push:
+    branches: [tmp/manager-demo-schema-v4]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4.0.4
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build and unit test
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace --continue
+      - name: Upload Room schemas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schemas
+          path: app/schemas/
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: app/build/test-results/
