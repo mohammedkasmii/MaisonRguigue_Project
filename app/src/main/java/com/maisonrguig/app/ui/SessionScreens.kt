@@ -157,7 +157,7 @@ internal fun StaffBar(tabletCode: String, staff: StaffMember, onSwitch: () -> Un
 /** Tells staff plainly whether other tablets have their records yet. */
 @Composable
 internal fun SyncBannerView(banner: SyncBanner, isSyncing: Boolean, onSyncNow: () -> Unit) {
-    val warning = !banner.configured || banner.problem != null || banner.rejected > 0
+    val warning = !banner.configured || banner.problem != null || banner.rejected > 0 || banner.localOnly > 0
     Surface(
         color = if (warning) Color(0xFFFFF3E0) else Color(0xFFE8F5E9),
         shape = MaterialTheme.shapes.small,
@@ -182,18 +182,8 @@ internal fun SyncBannerView(banner: SyncBanner, isSyncing: Boolean, onSyncNow: (
 
 @Composable
 private fun SyncDetails(banner: SyncBanner) {
-    Text(
-        when {
-            banner.pending == 0 -> "Tous les enregistrements de cette tablette sont envoyés."
-            banner.pending == 1 -> "1 enregistrement attend l'envoi : les autres tablettes ne l'ont pas encore."
-            else -> "${banner.pending} enregistrements attendent l'envoi : les autres tablettes ne les ont pas encore."
-        },
-    )
-    if (banner.rejected > 0) {
-        Text(
-            "${banner.rejected} refusé(s) par le serveur : voir « À vérifier » dans la liste.",
-            color = MaterialTheme.colorScheme.error,
-        )
+    syncBannerLines(banner).forEach { line ->
+        if (line.isError) Text(line.text, color = MaterialTheme.colorScheme.error) else Text(line.text)
     }
     banner.problem?.let { Text("Dernière tentative : $it", color = MaterialTheme.colorScheme.error) }
     Text(

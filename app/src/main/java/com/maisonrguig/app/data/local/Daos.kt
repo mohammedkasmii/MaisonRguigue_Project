@@ -18,6 +18,7 @@ data class OrderSummaryRow(
     val createdAtEpochMs: Long,
     val outboxStatus: String?,
     val outboxErrorMessage: String?,
+    val outboxErrorCode: String?,
     val tabletCode: String,
     val takenByName: String?,
 )
@@ -32,6 +33,7 @@ data class PassageSummaryRow(
     val createdAtEpochMs: Long,
     val outboxStatus: String?,
     val outboxErrorMessage: String?,
+    val outboxErrorCode: String?,
     val tabletCode: String,
     val createdByName: String?,
 )
@@ -95,6 +97,7 @@ interface LocalRecordDao {
                o.totalCentimes, o.createdAtEpochMs, o.tabletCode,
                CASE WHEN o.origin = 'REMOTE' THEN 'ACCEPTED' ELSE c.status END AS outboxStatus,
                c.lastError AS outboxErrorMessage,
+               c.lastErrorCode AS outboxErrorCode,
                s.displayName AS takenByName
         FROM orders o
         LEFT JOIN outbox_commands c
@@ -111,6 +114,7 @@ interface LocalRecordDao {
                p.createdAtEpochMs, p.tabletCode,
                CASE WHEN p.origin = 'REMOTE' THEN 'ACCEPTED' ELSE c.status END AS outboxStatus,
                c.lastError AS outboxErrorMessage,
+               c.lastErrorCode AS outboxErrorCode,
                s.displayName AS createdByName
         FROM passage_requests p
         LEFT JOIN outbox_commands c
@@ -161,7 +165,10 @@ interface DirectoryDao {
 /** Counts shown in the sync banner. */
 data class OutboxCounts(
     val pending: Int,
+    /** Refused by the server. */
     val rejected: Int,
+    /** Saved before the v2 update: never sent, so not a server refusal. */
+    val localOnly: Int = 0,
 )
 
 @Dao
@@ -235,7 +242,8 @@ interface OutboxDao {
     @Query(
         """
         SELECT COALESCE(SUM(CASE WHEN status IN ('PENDING', 'IN_FLIGHT') THEN 1 ELSE 0 END), 0) AS pending,
-               COALESCE(SUM(CASE WHEN status = 'REJECTED' THEN 1 ELSE 0 END), 0) AS rejected
+               COALESCE(SUM(CASE WHEN status = 'REJECTED' AND lastErrorCode IS NOT '${AppDatabase.LEGACY_V1_CODE}' THEN 1 ELSE 0 END), 0) AS rejected,
+               COALESCE(SUM(CASE WHEN status = 'REJECTED' AND lastErrorCode IS '${AppDatabase.LEGACY_V1_CODE}' THEN 1 ELSE 0 END), 0) AS localOnly
         FROM outbox_commands
         """,
     )

@@ -1,5 +1,6 @@
 package com.maisonrguig.app.sync
 
+import com.maisonrguig.app.data.local.AppDatabase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -53,6 +54,8 @@ class CommandJsonTest {
         assertEquals(SyncStatus.SYNCING, SyncStatus.fromOutboxStatus("IN_FLIGHT"))
         assertEquals(SyncStatus.SYNCED, SyncStatus.fromOutboxStatus("ACCEPTED"))
         assertEquals(SyncStatus.NEEDS_ATTENTION, SyncStatus.fromOutboxStatus("REJECTED"))
+        assertEquals(SyncStatus.NEEDS_ATTENTION, SyncStatus.fromOutboxStatus("REJECTED", "ORDER_INVALID"))
+        assertEquals(SyncStatus.LOCAL_ONLY, SyncStatus.fromOutboxStatus("REJECTED", AppDatabase.LEGACY_V1_CODE))
         assertEquals(SyncStatus.MISSING_COMMAND, SyncStatus.fromOutboxStatus(null))
     }
 }

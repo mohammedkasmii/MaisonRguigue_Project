@@ -23,6 +23,7 @@ import com.maisonrguig.app.domain.StaffMember
 import com.maisonrguig.app.domain.Validation
 import com.maisonrguig.app.sync.SyncEngine
 import com.maisonrguig.app.sync.SyncScheduler
+import com.maisonrguig.app.sync.SyncStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,7 +58,10 @@ fun tabletStateOf(settings: DeviceSettingsEntity?, backendConfigured: Boolean): 
         else -> TabletState.NotProvisioned
     }
 
-data class FormFeedback(val isError: Boolean, val messages: List<String>)
+/** [saved] is set after a successful save so the confirmation can follow that record's sync status. */
+data class FormFeedback(val isError: Boolean, val messages: List<String>, val saved: SavedRef? = null)
+
+data class SavedRef(val kind: SavedKind, val id: String, val reference: String)
 
 /** The sync line at the top of the screen. Never shows a local save as received by other tablets. */
 data class SyncBanner(
@@ -66,7 +70,18 @@ data class SyncBanner(
     val rejected: Int,
     val lastSuccessAtEpochMs: Long?,
     val problem: String?,
+    /** Saved before the v2 update and never sent; not counted as pending or refused. */
+    val localOnly: Int = 0,
 )
+
+private fun savedFeedback(ref: SavedRef): FormFeedback =
+    saveConfirmation(ref.kind, ref.reference, status = null).copy(saved = ref)
+
+/** A save confirmation is rebuilt from the record's current status; other feedback is shown as is. */
+internal fun FormFeedback?.followingSyncStatus(statusOf: (String) -> SyncStatus?): FormFeedback? {
+    val ref = this?.saved ?: return this
+    return saveConfirmation(ref.kind, ref.reference, statusOf(ref.id)).copy(saved = ref)
+}
 
 class HomeViewModel(
     private val store: LocalRecordStore,
@@ -102,6 +117,7 @@ class HomeViewModel(
                 configured = syncEngine.isConfigured,
                 pending = counts.pending,
                 rejected = counts.rejected,
+                localOnly = counts.localOnly,
                 lastSuccessAtEpochMs = state?.lastSuccessAtEpochMs,
                 problem = state?.lastProblem,
             )
@@ -124,10 +140,16 @@ class HomeViewModel(
     val staffFeedback: StateFlow<FormFeedback?> = _staffFeedback.asStateFlow()
 
     private val _orderFeedback = MutableStateFlow<FormFeedback?>(null)
-    val orderFeedback: StateFlow<FormFeedback?> = _orderFeedback.asStateFlow()
+    val orderFeedback: StateFlow<FormFeedback?> =
+        combine(_orderFeedback, orders) { feedback, list ->
+            feedback.followingSyncStatus { id -> list.firstOrNull { it.id == id }?.syncStatus }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
     private val _passageFeedback = MutableStateFlow<FormFeedback?>(null)
-    val passageFeedback: StateFlow<FormFeedback?> = _passageFeedback.asStateFlow()
+    val passageFeedback: StateFlow<FormFeedback?> =
+        combine(_passageFeedback, passageRequests) { feedback, list ->
+            feedback.followingSyncStatus { id -> list.firstOrNull { it.id == id }?.syncStatus }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
     fun provisionTablet(code: String) {
         runSave(_setupFeedback) {
@@ -182,11 +204,7 @@ class HomeViewModel(
             is Validation.Valid ->
                 runSave(_orderFeedback) {
                     val saved = store.createOrder(result.value, actor.id)
-                    _orderFeedback.value =
-                        FormFeedback(
-                            isError = false,
-                            messages = listOf("Commande ${saved.reference} enregistrée sur cette tablette. En attente de synchronisation."),
-                        )
+                    _orderFeedback.value = savedFeedback(SavedRef(SavedKind.ORDER, saved.id, saved.reference))
                     onSaved()
                     scheduler.requestSync()
                 }
@@ -201,11 +219,7 @@ class HomeViewModel(
             is Validation.Valid ->
                 runSave(_passageFeedback) {
                     val saved = store.createPassageRequest(result.value, actor.id)
-                    _passageFeedback.value =
-                        FormFeedback(
-                            isError = false,
-                            messages = listOf("Demande ${saved.reference} enregistrée sur cette tablette. En attente de synchronisation."),
-                        )
+                    _passageFeedback.value = savedFeedback(SavedRef(SavedKind.PASSAGE, saved.id, saved.reference))
                     onSaved()
                     scheduler.requestSync()
                 }

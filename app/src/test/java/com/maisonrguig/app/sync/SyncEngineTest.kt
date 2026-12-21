@@ -12,6 +12,7 @@ import com.maisonrguig.app.data.TabletCodeMismatchException
 import com.maisonrguig.app.data.TestFixtures
 import com.maisonrguig.app.data.UnlockResult
 import com.maisonrguig.app.data.local.AppDatabase
+import com.maisonrguig.app.data.local.OutboxCounts
 import com.maisonrguig.app.data.local.RecordOrigin
 import com.maisonrguig.app.ui.TabletState
 import com.maisonrguig.app.ui.tabletStateOf
@@ -154,7 +155,7 @@ class SyncEngineTest {
             assertEquals(SyncStatus.NEEDS_ATTENTION, listed.syncStatus)
             assertTrue(listed.problem!!.contains("désactivé"))
             assertEquals("ACCEPTED", a.db.outboxDao().byCommandId(accepted.commandId)!!.status)
-            assertEquals(1, a.db.outboxDao().observeCounts().first().rejected)
+            assertEquals(OutboxCounts(pending = 0, rejected = 1, localOnly = 0), a.db.outboxDao().observeCounts().first())
         }
 
     @Test
@@ -210,8 +211,12 @@ class SyncEngineTest {
 
             val listed = a.store.observeOrders().first().associateBy { it.reference }
             assertEquals(SyncStatus.SYNCED, listed.getValue("A-0002").syncStatus)
-            assertEquals(SyncStatus.NEEDS_ATTENTION, listed.getValue(LegacyV1Database.ORDER_REFERENCE).syncStatus)
+            assertEquals(SyncStatus.LOCAL_ONLY, listed.getValue(LegacyV1Database.ORDER_REFERENCE).syncStatus)
             assertEquals(AppDatabase.LEGACY_V1_MESSAGE, listed.getValue(LegacyV1Database.ORDER_REFERENCE).problem)
+            val counts = a.db.outboxDao().observeCounts().first()
+            assertEquals(0, counts.pending)
+            assertEquals(0, counts.rejected)
+            assertEquals(1, counts.localOnly)
         }
 
     @Test

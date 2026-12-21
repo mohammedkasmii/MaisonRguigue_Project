@@ -1,5 +1,6 @@
 package com.maisonrguig.app.sync
 
+import com.maisonrguig.app.data.local.AppDatabase
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
@@ -29,20 +30,25 @@ enum class SyncStatus {
     LOCAL_PENDING,
     SYNCING,
     SYNCED,
+
+    /** Refused by the server: staff must check it. */
     NEEDS_ATTENTION,
+
+    /** Saved before the v2 update: stays on this tablet and is never sent ([AppDatabase.LEGACY_V1_CODE]). */
+    LOCAL_ONLY,
 
     /** Defensive: a record without its upload command. Should never happen because both are saved atomically. */
     MISSING_COMMAND,
     ;
 
     companion object {
-        fun fromOutboxStatus(status: String?): SyncStatus =
+        fun fromOutboxStatus(status: String?, errorCode: String? = null): SyncStatus =
             when (status) {
                 null -> MISSING_COMMAND
                 OutboxStatus.PENDING.name -> LOCAL_PENDING
                 OutboxStatus.IN_FLIGHT.name -> SYNCING
                 OutboxStatus.ACCEPTED.name -> SYNCED
-                OutboxStatus.REJECTED.name -> NEEDS_ATTENTION
+                OutboxStatus.REJECTED.name -> if (errorCode == AppDatabase.LEGACY_V1_CODE) LOCAL_ONLY else NEEDS_ATTENTION
                 else -> NEEDS_ATTENTION
             }
     }

@@ -345,7 +345,7 @@ private fun RecordsPane(orders: List<OrderListItem>, passages: List<PassageListI
                         "Prise par ${order.takenByName ?: "personne inconnue"} · tablette ${order.tabletCode}",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    order.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    order.problem?.let { Text(it, color = problemColor(order.syncStatus)) }
                 }
             }
         }
@@ -367,12 +367,17 @@ private fun RecordsPane(orders: List<OrderListItem>, passages: List<PassageListI
                         "Demandée par ${request.createdByName ?: "personne inconnue"} · tablette ${request.tabletCode}",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    request.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    request.problem?.let { Text(it, color = problemColor(request.syncStatus)) }
                 }
             }
         }
     }
 }
+
+/** A server refusal is an error; a record kept from before the update is only information. */
+@Composable
+private fun problemColor(status: SyncStatus): Color =
+    if (status == SyncStatus.LOCAL_ONLY) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
 
 @Composable
 private fun SyncBadge(status: SyncStatus) {
@@ -381,7 +386,8 @@ private fun SyncBadge(status: SyncStatus) {
             SyncStatus.LOCAL_PENDING -> Triple("En attente de synchronisation", Color(0xFFFFE0B2), Color(0xFF4E342E))
             SyncStatus.SYNCING -> Triple("Synchronisation…", Color(0xFFBBDEFB), Color(0xFF0D47A1))
             SyncStatus.SYNCED -> Triple("Synchronisée", Color(0xFFC8E6C9), Color(0xFF1B5E20))
-            SyncStatus.NEEDS_ATTENTION -> Triple("À vérifier : refusée", Color(0xFFFFCDD2), Color(0xFFB71C1C))
+            SyncStatus.NEEDS_ATTENTION -> Triple(NEEDS_ATTENTION_LABEL, Color(0xFFFFCDD2), Color(0xFFB71C1C))
+            SyncStatus.LOCAL_ONLY -> Triple(LOCAL_ONLY_LABEL, Color(0xFFE0E0E0), Color(0xFF424242))
             SyncStatus.MISSING_COMMAND -> Triple("Erreur : envoi non programmé", Color(0xFFFFCDD2), Color(0xFFB71C1C))
         }
     Surface(color = background, contentColor = foreground, shape = RoundedCornerShape(50)) {

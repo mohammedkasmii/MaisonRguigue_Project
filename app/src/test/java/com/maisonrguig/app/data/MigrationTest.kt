@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.maisonrguig.app.data.local.AppDatabase
 import com.maisonrguig.app.data.local.RecordOrigin
+import com.maisonrguig.app.data.local.OutboxCounts
 import com.maisonrguig.app.sync.SyncStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -62,8 +63,12 @@ class MigrationTest {
                 assertTrue(db.outboxDao().pending(limit = 10).isEmpty())
 
                 val listed = LocalRecordStore(db).observeOrders().first().single()
-                assertEquals(SyncStatus.NEEDS_ATTENTION, listed.syncStatus)
+                assertEquals(SyncStatus.LOCAL_ONLY, listed.syncStatus)
                 assertEquals(AppDatabase.LEGACY_V1_MESSAGE, listed.problem)
+
+                // The banner must not count it as sent, waiting, or refused by the server.
+                val counts = db.outboxDao().observeCounts().first()
+                assertEquals(OutboxCounts(pending = 0, rejected = 0, localOnly = 1), counts)
             }
         } finally {
             db.close()
