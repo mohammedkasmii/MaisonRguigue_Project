@@ -99,15 +99,26 @@ Rules in this version (**provisional: to confirm with the owner**):
 - Catalogue names are unique, ignoring case. A deactivated article is no longer offered, but existing orders keep it.
 - Production progress and collection are separate. An order can be marked « Récupérée » only when every article assigned to a team is marked done, or with a written reason that goes into the history.
 - Only Manager and Admin mark work done or collect an order. The Caissier cannot.
-- Catalogue edits, work completion, and collection are sent to the server immediately: they are refused with a clear message without a connection. A retry sends the same action again, so it is never applied twice.
+- Catalogue edits, work completion, and collection are sent to the server immediately: they are refused with a clear message without a connection. A retry sends the same action again (even after a restart), so it is never applied twice.
+- If the server accepts one of these actions but the tablet cannot download the result right away, the screen says « Enregistré sur le serveur, mais cette tablette n'est pas encore à jour » and does not claim the tablet is updated. The order, article, or work item is marked « tablette pas encore à jour », its button (or the catalogue « Enregistrer ») is disabled, and a new attempt is not sent. The tablet catches up at the next successful sync (requested automatically, also after a restart); the mark then disappears.
 - « En retard »: not yet collected and the pickup time has passed. Orders keep their pickup time in Oujda local time.
 - History names people as **reported by the authenticated tablet** (see above).
 
 ### One-emulator demo (Mac, local Supabase)
 
-Fictional data only. About 10 minutes.
+Fictional data only. About 15 minutes.
 
-1. `supabase start` (applies the migrations and the fictional catalogue). Put `API_URL`/`ANON_KEY` in `~/.gradle/gradle.properties` as in « Connect the app to a backend », with `http://10.0.2.2:54321`.
+**Lighter local stack for a laptop with limited resources.** The app needs only Postgres, Auth, the REST API, and the Kong gateway, so the other Supabase services can stay off:
+
+```sh
+colima start --cpu 2 --memory 4          # use the CPU/memory values that worked in the PR #4 emulator run, if different
+supabase start -x studio,postgres-meta,imgproxy,storage-api,realtime,edge-runtime,logflare,vector,supavisor,mailpit
+supabase status -o env                    # API_URL and ANON_KEY
+```
+
+Studio is not available with these exclusions; the demo does not need it. `supabase stop` frees the memory afterwards. (Exclusion names from the Supabase CLI documentation.)
+
+1. Start the stack as above (it applies the migrations and the fictional catalogue). Put `API_URL`/`ANON_KEY` in `~/.gradle/gradle.properties` as in « Connect the app to a backend », with `http://10.0.2.2:54321`.
 2. `python3 supabase/scripts/dev_tablets.py enroll A counter`, then `./gradlew :app:installDebug` on a tablet-size emulator (for example Pixel Tablet, API 35), landscape.
 3. In the app: type the printed email and password. Choose **Nadia Exemple (manager)**, PIN **222222**.
 4. **Catalogue** → « + Ajouter un article »: `Couronne des rois (démo)`, category `Pâtisserie`, unit `pièce`, price `180,00`, team `PAT` → « Enregistrer sur le serveur ». It appears in the list. Edit « Croissant » to `3,20` and save.
@@ -120,6 +131,7 @@ Fictional data only. About 10 minutes.
 11. « Marquer « Récupérée » » → « Confirmer ». The order shows « Récupérée le … · enregistré par Nadia Exemple »; the history ends with « Récupérée par le client »; the dashboard moves it to « Récupérées ».
 12. Back in **Catalogue**, change Couronne des rois to `200,00`. Reopen the order: its price is still `170,00 MAD`.
 13. Optional: « Changer de personne » → **Karim Exemple (caissier)**, PIN 333333: only « Commandes » and « Nouvelle commande »; no catalogue, no buttons on the order, no history.
+Note: « accepted on the server, tablet not updated yet » needs the connection to drop in the split second between the send and the download, which cannot be reproduced reliably by hand. It is covered by `ManagerFlowTest` (fake server, with an app restart) and `TwoTabletSupabaseIntegrationTest` (real local stack). If it ever appears: the message « Enregistré sur le serveur, mais cette tablette n'est pas encore à jour », a « … tablette pas encore à jour » pill, the button disabled until the next sync. Do not repeat the action.
 
 To see « En retard », create an order for today with a time already past.
 
