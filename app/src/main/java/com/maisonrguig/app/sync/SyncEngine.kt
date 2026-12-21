@@ -5,6 +5,7 @@ import com.maisonrguig.app.data.LocalRecordStore
 import com.maisonrguig.app.data.local.AppDatabase
 import com.maisonrguig.app.data.local.CatalogueItemEntity
 import com.maisonrguig.app.data.local.OrderEntity
+import com.maisonrguig.app.data.local.OrderLifecycle
 import com.maisonrguig.app.data.local.OrderLineEntity
 import com.maisonrguig.app.data.local.PassageRequestEntity
 import com.maisonrguig.app.data.local.RecordOrigin
@@ -24,8 +25,15 @@ import java.util.Locale
 
 /** Outcome of a command sent at once (catalogue edit, work completion, collection). */
 sealed interface OnlineResult {
-    /** Applied by the server (now or on an earlier attempt); the new state is downloaded. */
+    /** Applied by the server (now or on an earlier attempt), and the new state is on this tablet. */
     data object Done : OnlineResult
+
+    /**
+     * Applied by the server, but this tablet has not downloaded the new state yet (the download
+     * after it failed). The action is kept as accepted: screens show it as recorded on the server
+     * and do not offer it again; the next successful sync updates the tablet. Never resend it.
+     */
+    data class AcceptedRefreshPending(val message: String) : OnlineResult
 
     /** The server refused it; nothing changed. [message] is in French. */
     data class Refused(val code: String, val message: String) : OnlineResult
@@ -75,6 +83,7 @@ class SyncEngine(
     private val syncState = database.syncStateDao()
     private val workItems = database.workItemDao()
     private val catalogue = database.catalogueDao()
+    private val onlineActions = database.onlineActionDao()
 
     val isConfigured: Boolean get() = api != null
 
@@ -165,31 +174,51 @@ class SyncEngine(
      * §6 "Offline boundary"). The caller keeps the same command until it gets a definite answer, so
      * a retry after a lost response is a server replay, never a second change.
      */
+    /**
+     * Sends one online-only command now (not through the outbox). If the server accepts it, the
+     * tablet downloads the result before answering [OnlineResult.Done]; if that download fails or
+     * does not yet show the change, the answer is [OnlineResult.AcceptedRefreshPending] and the
+     * action stays recorded as accepted until a later sync brings the change.
+     */
     suspend fun sendNow(command: OutgoingCommand): OnlineResult =
         mutex.withLock {
             val remote = api ?: return@withLock OnlineResult.NeedsConnection(NOT_CONFIGURED)
             if (records.deviceSettings()?.serverTabletId == null) return@withLock OnlineResult.NeedsConnection(NOT_ENROLLED)
-            try {
-                if (!remote.hasSession()) return@withLock OnlineResult.NeedsConnection(SupabaseRemoteApi.NOT_SIGNED_IN)
-                when (val result = remote.submit(command)) {
-                    is SubmitResult.Accepted -> {
-                        // Best effort: the change is on the server; if this download fails, the next sync brings it.
+            val result =
+                try {
+                    if (!remote.hasSession()) return@withLock OnlineResult.NeedsConnection(SupabaseRemoteApi.NOT_SIGNED_IN)
+                    remote.submit(command)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (problem: RemoteProblem) {
+                    return@withLock OnlineResult.NeedsConnection(problem.message ?: CONNECTION_NEEDED)
+                }
+            when (result) {
+                is SubmitResult.Accepted -> {
+                    onlineActions.markAccepted(command.commandId, clock.millis())
+                    val refreshProblem =
                         try {
                             download(remote, syncState.get()?.lastPulledSeq ?: 0)
+                            null
                         } catch (cancelled: CancellationException) {
                             throw cancelled
-                        } catch (ignored: Exception) {
-                            Unit
+                        } catch (problem: RemoteProblem) {
+                            problem.message ?: CONNECTION_NEEDED
+                        } catch (unexpected: Exception) {
+                            "Erreur de téléchargement (${unexpected.javaClass.simpleName})."
                         }
+                    // download() settles the action once this tablet shows the change.
+                    if (onlineActions.byCommandId(command.commandId) == null) {
                         OnlineResult.Done
+                    } else {
+                        OnlineResult.AcceptedRefreshPending(refreshProblem ?: CONNECTION_NEEDED)
                     }
-                    is SubmitResult.Rejected -> OnlineResult.Refused(result.code, result.message)
-                    is SubmitResult.RetryLater -> OnlineResult.NeedsConnection(result.reason)
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (problem: RemoteProblem) {
-                OnlineResult.NeedsConnection(problem.message ?: CONNECTION_NEEDED)
+                is SubmitResult.Rejected -> {
+                    onlineActions.delete(command.commandId)
+                    OnlineResult.Refused(result.code, result.message)
+                }
+                is SubmitResult.RetryLater -> OnlineResult.NeedsConnection(result.reason)
             }
         }
 
@@ -287,6 +316,7 @@ class SyncEngine(
                         if (known == null) received++
                     }
                 }
+                settleOnlineActions()
                 // Saved with the records, so a crash cannot skip or repeat a batch: every kind of
                 // record in this batch (orders, passage requests, work items, catalogue) is stored first.
                 val state = syncState.get() ?: SyncStateEntity()
@@ -296,6 +326,26 @@ class SyncEngine(
             cursor = changes.lastSeq
         }
         return received
+    }
+
+    /**
+     * Must run inside the download transaction. Forgets online actions whose result this tablet now
+     * shows: accepted ones are done, and unanswered ones are no longer needed (the order is
+     * collected, the work done, or the article already at or past that edit).
+     */
+    private suspend fun settleOnlineActions() {
+        for (action in onlineActions.all()) {
+            val shown =
+                when (action.commandType) {
+                    CommandTypes.COLLECT_ORDER ->
+                        records.order(action.targetId)?.let { it.lifecycleState != OrderLifecycle.CONFIRMEE } == true
+                    CommandTypes.COMPLETE_WORK -> workItems.bySourceId(action.targetId)?.status == WorkStatus.SERVER_DONE
+                    CommandTypes.UPSERT_CATALOGUE_ITEM ->
+                        (catalogue.byId(action.targetId)?.revision ?: 0) >= (action.minRevision ?: Int.MAX_VALUE)
+                    else -> false
+                }
+            if (shown) onlineActions.delete(action.commandId)
+        }
     }
 
     /** Must run inside the download transaction. */

@@ -158,6 +158,7 @@ private fun OrderRow(order: OrderListItem, now: LocalDateTime, onClick: () -> Un
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (overdue) Pill("En retard", MaisonColors.OverdueContainer, MaisonColors.Overdue)
                     LifecyclePill(order.lifecycleState, Dashboard.readiness(order), order.doneCount, order.assignedCount)
+                    if (order.refreshPending) RefreshPendingPill()
                     if (order.syncStatus != SyncStatus.SYNCED) SyncBadge(order.syncStatus)
                 }
             }
@@ -213,7 +214,8 @@ internal fun OrderDetailScreen(manager: ManagerViewModel, staff: StaffMember, on
             return@Column
         }
         val order = current.order
-        val unfinished = current.lines.count { it.needsProduction && !it.isDone }
+        // Done on the server but not downloaded yet counts as done: the server will not ask for a reason.
+        val unfinished = current.lines.count { it.needsProduction && !it.isDone && !it.completionPendingRefresh }
         val synced = current.syncStatus == SyncStatus.SYNCED
         val overdue = order.lifecycleState == OrderLifecycle.CONFIRMEE && pickupOf(order.pickupLocalDate, order.pickupLocalTime)?.isBefore(now) == true
 
@@ -255,7 +257,9 @@ internal fun OrderDetailScreen(manager: ManagerViewModel, staff: StaffMember, on
                 if (index > 0) HorizontalDivider()
                 LineDetail(
                     line = line,
-                    canComplete = staff.may(Permission.COMPLETE_WORK) && synced && order.lifecycleState == OrderLifecycle.CONFIRMEE,
+                    canComplete =
+                        staff.may(Permission.COMPLETE_WORK) && synced && order.lifecycleState == OrderLifecycle.CONFIRMEE &&
+                            !current.collectionPendingRefresh,
                     busy = busy,
                     onComplete = { manager.completeLineWork(line.line.id) },
                 )
@@ -275,20 +279,26 @@ internal fun OrderDetailScreen(manager: ManagerViewModel, staff: StaffMember, on
                     order.collectionOverrideReason?.let { Text("Remise avant la fin de la production. Raison : « $it »") }
                 }
                 OrderLifecycle.CONFIRMEE -> {
-                    Text(
-                        when {
-                            current.lines.none { it.needsProduction } -> "Aucun travail de production : la commande peut être remise."
-                            unfinished == 0 -> "Toute la production est terminée : la commande est prête."
-                            else -> "$unfinished article(s) pas encore terminé(s) en production."
-                        },
-                    )
-                    if (staff.may(Permission.COLLECT_ORDER)) {
-                        Button(
-                            onClick = { collecting = true },
-                            enabled = !busy && synced,
-                            modifier = Modifier.heightIn(min = 56.dp),
-                        ) { Text("Marquer « Récupérée »") }
-                        OnlineNote(synced)
+                    if (current.collectionPendingRefresh) {
+                        RefreshPendingPill("Récupérée : enregistré sur le serveur")
+                        Text(REFRESH_PENDING_TITLE)
+                        Text(REFRESH_PENDING_DETAIL, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text(
+                            when {
+                                current.lines.none { it.needsProduction } -> "Aucun travail de production : la commande peut être remise."
+                                unfinished == 0 -> "Toute la production est terminée : la commande est prête."
+                                else -> "$unfinished article(s) pas encore terminé(s) en production."
+                            },
+                        )
+                        if (staff.may(Permission.COLLECT_ORDER)) {
+                            Button(
+                                onClick = { collecting = true },
+                                enabled = !busy && synced,
+                                modifier = Modifier.heightIn(min = 56.dp),
+                            ) { Text("Marquer « Récupérée »") }
+                            OnlineNote(synced)
+                        }
                     }
                 }
                 else -> Text("État : ${order.lifecycleState.lowercase()}")
@@ -354,6 +364,7 @@ private fun LineDetail(line: OrderLineDetail, canComplete: Boolean, busy: Boolea
             Text("Équipe ${entity.teamCode} · assignée par ${line.assignedByName ?: "personne inconnue"}")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
+                    line.completionPendingRefresh && !line.isDone -> RefreshPendingPill("Terminé : enregistré sur le serveur")
                     line.isDone ->
                         Pill(
                             "Terminé" + (line.workCompletedAtEpochMs?.let { " le ${stamp(it)}" } ?: "") +
@@ -365,7 +376,7 @@ private fun LineDetail(line: OrderLineDetail, canComplete: Boolean, busy: Boolea
                         Pill("Pas encore transmis : synchronisez la commande", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
                     else -> Pill("À faire", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
                 }
-                if (canComplete && line.workStatus != null && !line.isDone) {
+                if (canComplete && line.workStatus != null && !line.isDone && !line.completionPendingRefresh) {
                     OutlinedButton(onClick = onComplete, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Marquer terminé") }
                 }
             }
@@ -404,6 +415,12 @@ private fun CollectDialog(reference: String, unfinished: Int, onConfirm: (String
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
     )
+}
+
+/** The server has the change; this tablet has not downloaded it yet. */
+@Composable
+internal fun RefreshPendingPill(text: String = "Mise à jour de la tablette en attente") {
+    Pill("$text · tablette pas encore à jour", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
 }
 
 /** Says plainly that an action needs a connection, and why it may be unavailable. */
@@ -465,6 +482,7 @@ private fun PassageRow(request: PassageListItem, staff: StaffMember, busy: Boole
                     Text(request.reference, fontWeight = FontWeight.Bold)
                     if (request.syncStatus != SyncStatus.SYNCED) SyncBadge(request.syncStatus)
                     when {
+                        request.completionPendingRefresh && !done -> RefreshPendingPill("Terminé : enregistré sur le serveur")
                         done -> Pill("Terminé", MaisonColors.ReadyContainer, MaisonColors.Ready)
                         request.teamCode == null -> Pill("Sans équipe", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
                         request.workStatus != null -> Pill("À faire", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
@@ -477,7 +495,7 @@ private fun PassageRow(request: PassageListItem, staff: StaffMember, busy: Boole
                 )
                 request.problem?.let { Text(it, color = problemColor(request.syncStatus)) }
             }
-            if (staff.may(Permission.COMPLETE_WORK) && request.workStatus != null && !done) {
+            if (staff.may(Permission.COMPLETE_WORK) && request.workStatus != null && !done && !request.completionPendingRefresh) {
                 Column(horizontalAlignment = Alignment.End) {
                     OutlinedButton(onClick = onComplete, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Marquer terminé") }
                     Text("Connexion nécessaire", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -255,3 +255,44 @@ object WorkStatus {
     const val A_FAIRE = "A_FAIRE"
     const val SERVER_DONE = "termine"
 }
+
+/**
+ * A manager action that must reach the server directly (catalogue edit, work completion,
+ * collection), kept on the tablet so it survives a restart:
+ *
+ * - [OnlineActionState.PREPARED]: built but no definite answer yet. A retry sends this same command
+ *   (same ID and payload), so the server replays it instead of applying it twice.
+ * - [OnlineActionState.ACCEPTED]: the server applied it, but the tablet has not downloaded the new
+ *   state yet. The screens show it as recorded on the server and block a second attempt.
+ *
+ * A row is deleted when the server refuses the command, or when a download shows the change on
+ * this tablet ([targetId] reached the final state, or the catalogue article reached [minRevision]).
+ */
+@Entity(
+    tableName = "online_actions",
+    indices = [Index(value = ["targetKey"]), Index(value = ["reuseKey"])],
+)
+data class OnlineActionEntity(
+    @PrimaryKey val commandId: String,
+    val commandType: String,
+    /** What the action changes: "order:<id>", "work:<sourceId>", or "catalogue:<itemId>". */
+    val targetKey: String,
+    /** Order ID, work source ID (order line or passage request), or catalogue article ID. */
+    val targetId: String,
+    /** Catalogue only: the revision the article has once this edit is downloaded. */
+    val minRevision: Int?,
+    /** The same person repeating the same action with the same content reuses this command. */
+    val reuseKey: String,
+    val payloadJson: String,
+    val payloadSha256: String,
+    val state: String,
+    /** Short French description, for example the catalogue article name. */
+    val label: String,
+    val createdAtEpochMs: Long,
+    val acceptedAtEpochMs: Long? = null,
+)
+
+object OnlineActionState {
+    const val PREPARED = "PREPARED"
+    const val ACCEPTED = "ACCEPTED"
+}

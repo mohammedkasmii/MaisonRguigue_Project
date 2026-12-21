@@ -52,6 +52,7 @@ internal fun CatalogueScreen(manager: ManagerViewModel) {
     val teams by manager.teams.collectAsStateWithLifecycle()
     val busy by manager.busy.collectAsStateWithLifecycle()
     val feedback by manager.catalogueFeedback.collectAsStateWithLifecycle()
+    val pendingRefresh by manager.cataloguePendingRefresh.collectAsStateWithLifecycle()
     var editing by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
 
@@ -71,13 +72,22 @@ internal fun CatalogueScreen(manager: ManagerViewModel) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            // New articles the server has but this tablet has not downloaded yet.
+            val notYetHere = pendingRefresh.filterKeys { id -> articles.none { it.id == id } }.values
+            if (notYetHere.isNotEmpty()) {
+                Text(
+                    "Enregistré sur le serveur, pas encore sur cette tablette : " + notYetHere.joinToString(", ") { "« $it »" } +
+                        ". La liste se mettra à jour à la prochaine synchronisation.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (articles.isEmpty()) {
                 Text("Catalogue vide sur cette tablette : synchronisez pour le télécharger, ou ajoutez un article.")
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val shown = articles.filter { OrderSearch.fold(it.name + " " + it.category.orEmpty()).contains(OrderSearch.fold(filter.trim())) }
                 items(shown, key = { it.id }) { item ->
-                    CatalogueRow(item, selected = item.id == editing) {
+                    CatalogueRow(item, selected = item.id == editing, refreshPending = item.id in pendingRefresh) {
                         manager.clearCatalogueFeedback()
                         editing = item.id
                     }
@@ -93,6 +103,7 @@ internal fun CatalogueScreen(manager: ManagerViewModel) {
                         existing = existing,
                         teams = teams,
                         busy = busy,
+                        refreshPending = existing != null && existing.id in pendingRefresh,
                         feedback = feedback,
                         onSave = { draft -> manager.saveCatalogueItem(existing, draft) { editing = "" } },
                         onCancel = { editing = "" },
@@ -111,7 +122,7 @@ internal fun CatalogueScreen(manager: ManagerViewModel) {
 }
 
 @Composable
-private fun CatalogueRow(item: CatalogueItemEntity, selected: Boolean, onClick: () -> Unit) {
+private fun CatalogueRow(item: CatalogueItemEntity, selected: Boolean, refreshPending: Boolean, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors =
@@ -131,6 +142,7 @@ private fun CatalogueRow(item: CatalogueItemEntity, selected: Boolean, onClick: 
             Column(horizontalAlignment = Alignment.End) {
                 Text(Amounts.formatMad(item.suggestedUnitPriceCentimes), style = MaterialTheme.typography.titleMedium)
                 if (!item.active) Pill("Désactivé", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                if (refreshPending) RefreshPendingPill("Modifié sur le serveur")
             }
         }
     }
@@ -147,6 +159,7 @@ private fun CatalogueEditor(
     existing: CatalogueItemEntity?,
     teams: List<TeamEntity>,
     busy: Boolean,
+    refreshPending: Boolean,
     feedback: FormFeedback?,
     onSave: (CatalogueDraft) -> Unit,
     onCancel: () -> Unit,
@@ -189,8 +202,16 @@ private fun CatalogueEditor(
             Text(if (draft.active) "Actif : proposé lors de la prise de commande" else "Désactivé : n'est plus proposé (les commandes existantes ne changent pas)")
         }
         FeedbackText(feedback)
+        if (refreshPending) {
+            // Editing now would be based on the old revision and be refused as a conflict.
+            Text(
+                "Une modification de cet article est enregistrée sur le serveur mais pas encore sur cette tablette. " +
+                    "Modification possible après la prochaine synchronisation.",
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { onSave(draft) }, enabled = !busy, modifier = Modifier.heightIn(min = 56.dp)) {
+            Button(onClick = { onSave(draft) }, enabled = !busy && !refreshPending, modifier = Modifier.heightIn(min = 56.dp)) {
                 Text(if (busy) "Enregistrement…" else "Enregistrer sur le serveur")
             }
             OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 56.dp)) { Text("Fermer") }

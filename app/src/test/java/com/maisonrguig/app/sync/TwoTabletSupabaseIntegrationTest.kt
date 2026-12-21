@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -66,13 +67,16 @@ class TwoTabletSupabaseIntegrationTest {
     private class Switchable(private val real: RemoteApi) : RemoteApi by real {
         var offline = false
 
+        /** Commands still reach the server, but downloads fail (connection lost right after a send). */
+        var failPulls = false
+
         override suspend fun submit(command: OutgoingCommand): SubmitResult =
             if (offline) SubmitResult.RetryLater(OFFLINE) else real.submit(command)
 
         override suspend fun pullDirectory(): DirectoryDto = if (offline) throw RemoteProblem(OFFLINE) else real.pullDirectory()
 
         override suspend fun pullChanges(afterSeq: Long, limit: Int): ChangesDto =
-            if (offline) throw RemoteProblem(OFFLINE) else real.pullChanges(afterSeq, limit)
+            if (offline || failPulls) throw RemoteProblem(OFFLINE) else real.pullChanges(afterSeq, limit)
     }
 
     private class Tablet(val db: AppDatabase, val api: RemoteApi) {
@@ -186,10 +190,11 @@ class TwoTabletSupabaseIntegrationTest {
     @Test
     fun managerCatalogueWorkCompletionCollectionAndHistory() =
         runBlocking {
-            val a = open(FILE_A, realApi())
+            val api = Switchable(realApi())
+            val a = open(FILE_A, api)
             val (email, password) = credentials(tabletA)
             a.engine.enroll(email, password)
-            val actions = ManagerActions(a.store, a.engine)
+            val actions = ManagerActions(a.db, a.store, a.engine)
 
             // The fictional manager from supabase/seed.sql, development PIN 222222.
             val unlocked = StaffSession(a.db.directoryDao()).unlock(MANAGER_ID, "222222")
@@ -202,7 +207,7 @@ class TwoTabletSupabaseIntegrationTest {
 
             val name = "Article IT ${UUID.randomUUID().toString().take(8)}"
             val item = ValidCatalogueItem(name, "Essai", "pièce", 4_500, "PAT", active = true)
-            assertEquals(OnlineResult.Done, actions.send(actions.prepareCatalogueItem(null, item, MANAGER_ID)))
+            assertEquals(OnlineResult.Done, actions.saveCatalogueItem(null, item, MANAGER_ID))
             val created = a.db.catalogueDao().all().single { it.name == name }
             assertEquals(1, created.revision)
 
@@ -223,23 +228,33 @@ class TwoTabletSupabaseIntegrationTest {
             val saved = a.store.createOrder(order, MANAGER_ID)
             assertTrue(a.engine.syncOnce().completed)
 
-            val early = actions.send(actions.prepareCollect(saved.id, null, MANAGER_ID))
+            val early = actions.collect(saved.id, null, MANAGER_ID)
             assertEquals("WORK_NOT_COMPLETE", (early as OnlineResult.Refused).code)
 
             val lines = a.db.localRecordDao().orderLines(saved.id)
-            val complete = actions.prepareCompleteWork(WorkSourceTypes.ORDER_ITEM, lines[0].id, MANAGER_ID)
-            assertEquals(OnlineResult.Done, actions.send(complete))
-            assertEquals("a replay returns the recorded result", OnlineResult.Done, actions.send(complete))
-            assertEquals(WorkStatus.SERVER_DONE, a.store.observeOrderDetail(saved.id).first()!!.lines[0].workStatus)
+            // The server accepts the work completion, but the download right after it fails.
+            api.failPulls = true
+            val accepted = actions.completeWork(WorkSourceTypes.ORDER_ITEM, lines[0].id, MANAGER_ID)
+            assertTrue("accepted, tablet not updated: $accepted", accepted is OnlineResult.AcceptedRefreshPending)
+            val waiting = a.store.observeOrderDetail(saved.id).first()!!.lines[0]
+            assertEquals("a_faire", waiting.workStatus)
+            assertTrue(waiting.completionPendingRefresh)
+            // A second tap is not sent.
+            assertTrue(actions.completeWork(WorkSourceTypes.ORDER_ITEM, lines[0].id, MANAGER_ID) is OnlineResult.AcceptedRefreshPending)
+            api.failPulls = false
+            assertTrue(a.engine.syncOnce().completed)
+            val done = a.store.observeOrderDetail(saved.id).first()!!.lines[0]
+            assertEquals(WorkStatus.SERVER_DONE, done.workStatus)
+            assertFalse(done.completionPendingRefresh)
+            assertTrue(a.db.onlineActionDao().all().isEmpty())
 
-            assertEquals(OnlineResult.Done, actions.send(actions.prepareCollect(saved.id, null, MANAGER_ID)))
+            assertEquals(OnlineResult.Done, actions.collect(saved.id, null, MANAGER_ID))
             val detail = a.store.observeOrderDetail(saved.id).first()!!
             assertEquals(OrderLifecycle.RECUPEREE, detail.order.lifecycleState)
             assertEquals(MANAGER_ID, detail.order.collectedByStaffId)
 
             // A later catalogue price change never touches the order.
-            val raise = actions.prepareCatalogueItem(created, item.copy(suggestedUnitPriceCentimes = 9_900), MANAGER_ID)
-            assertEquals(OnlineResult.Done, actions.send(raise))
+            assertEquals(OnlineResult.Done, actions.saveCatalogueItem(created, item.copy(suggestedUnitPriceCentimes = 9_900), MANAGER_ID))
             val b = open(FILE_B, realApi())
             val (emailB, passwordB) = credentials(tabletB)
             b.engine.enroll(emailB, passwordB)

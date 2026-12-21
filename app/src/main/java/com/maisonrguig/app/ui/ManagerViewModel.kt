@@ -21,7 +21,6 @@ import com.maisonrguig.app.domain.Validation
 import com.maisonrguig.app.sync.HistoryEventDto
 import com.maisonrguig.app.sync.HistoryResult
 import com.maisonrguig.app.sync.OnlineResult
-import com.maisonrguig.app.sync.OutgoingCommand
 import com.maisonrguig.app.sync.SyncEngine
 import com.maisonrguig.app.sync.WorkSourceTypes
 import kotlinx.coroutines.CancellationException
@@ -63,6 +62,8 @@ class ManagerViewModel(
     private val syncEngine: SyncEngine,
     currentStaff: StateFlow<StaffMember?>,
     private val clock: Clock = Clock.systemUTC(),
+    /** Asks for a background sync (WorkManager: runs when connected, retries with backoff). */
+    private val requestSync: () -> Unit = {},
 ) : ViewModel() {
     val staff: StateFlow<StaffMember?> = currentStaff
 
@@ -83,6 +84,10 @@ class ManagerViewModel(
 
     val catalogue: StateFlow<List<CatalogueItemEntity>> =
         store.observeCatalogue().stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    /** Catalogue edits the server applied that this tablet has not downloaded yet: article ID → name. */
+    val cataloguePendingRefresh: StateFlow<Map<String, String>> =
+        store.observeCatalogueChangesPendingRefresh().stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
     val teams: StateFlow<List<TeamEntity>> =
         store.observeTeams().stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -122,12 +127,6 @@ class ManagerViewModel(
 
     private val _passageFeedback = MutableStateFlow<FormFeedback?>(null)
     val passageFeedback: StateFlow<FormFeedback?> = _passageFeedback.asStateFlow()
-
-    /**
-     * Prepared commands waiting for a definite answer, by action. Retrying after "no connection"
-     * sends the same command (same ID and payload), so the server can never apply it twice.
-     */
-    private val pending = mutableMapOf<String, OutgoingCommand>()
 
     fun selectBucket(bucket: DashboardBucket) {
         _bucket.value = bucket
@@ -169,22 +168,20 @@ class ManagerViewModel(
     }
 
     fun completeLineWork(lineId: String) =
-        runAction(_detailFeedback, Permission.COMPLETE_WORK, key = "work:$lineId", success = "Travail enregistré comme terminé.") { actor ->
-            actions.prepareCompleteWork(WorkSourceTypes.ORDER_ITEM, lineId, actor.id)
+        runAction(_detailFeedback, Permission.COMPLETE_WORK, success = "Travail enregistré comme terminé.") { actor ->
+            actions.completeWork(WorkSourceTypes.ORDER_ITEM, lineId, actor.id)
         }
 
     fun completePassage(requestId: String) =
-        runAction(_passageFeedback, Permission.COMPLETE_WORK, key = "work:$requestId", success = "Demande enregistrée comme terminée.") { actor ->
-            actions.prepareCompleteWork(WorkSourceTypes.PASSAGE, requestId, actor.id)
+        runAction(_passageFeedback, Permission.COMPLETE_WORK, success = "Demande enregistrée comme terminée.") { actor ->
+            actions.completeWork(WorkSourceTypes.PASSAGE, requestId, actor.id)
         }
 
     /** [overrideReason] is needed only while production work is unfinished; the server checks it too. */
-    fun collect(orderId: String, overrideReason: String?) {
-        val reason = overrideReason?.trim()?.ifEmpty { null }
-        runAction(_detailFeedback, Permission.COLLECT_ORDER, key = "collect:$orderId:${reason.orEmpty()}", success = "Commande marquée « Récupérée ».") { actor ->
-            actions.prepareCollect(orderId, reason, actor.id)
+    fun collect(orderId: String, overrideReason: String?) =
+        runAction(_detailFeedback, Permission.COLLECT_ORDER, success = "Commande marquée « Récupérée ».") { actor ->
+            actions.collect(orderId, overrideReason, actor.id)
         }
-    }
 
     /** [existing] is null for a new article. [onSaved] runs once the server accepted it. */
     fun saveCatalogueItem(existing: CatalogueItemEntity?, draft: CatalogueDraft, onSaved: () -> Unit) {
@@ -195,10 +192,9 @@ class ManagerViewModel(
                 runAction(
                     _catalogueFeedback,
                     Permission.MANAGE_CATALOGUE,
-                    key = "catalogue:${existing?.id}:${existing?.revision}:${result.value}",
                     success = "Article « ${result.value.name} » enregistré dans le catalogue.",
-                    onDone = onSaved,
-                ) { actor -> actions.prepareCatalogueItem(existing, result.value, actor.id) }
+                    onAccepted = onSaved,
+                ) { actor -> actions.saveCatalogueItem(existing, result.value, actor.id) }
         }
     }
 
@@ -206,13 +202,13 @@ class ManagerViewModel(
         _catalogueFeedback.value = null
     }
 
+    /** [onAccepted] runs once the server has the change, whether or not the tablet shows it yet. */
     private fun runAction(
         feedback: MutableStateFlow<FormFeedback?>,
         permission: Permission,
-        key: String,
         success: String,
-        onDone: () -> Unit = {},
-        prepare: suspend (StaffMember) -> OutgoingCommand,
+        onAccepted: () -> Unit = {},
+        send: suspend (StaffMember) -> OnlineResult,
     ) {
         if (_busy.value) return
         val actor = staff.value
@@ -223,25 +219,10 @@ class ManagerViewModel(
         _busy.value = true
         viewModelScope.launch {
             try {
-                val actionKey = "${actor.id}:$key"
-                val command = pending[actionKey] ?: prepare(actor).also { pending[actionKey] = it }
-                feedback.value =
-                    when (val result = actions.send(command)) {
-                        OnlineResult.Done -> {
-                            pending.remove(actionKey)
-                            onDone()
-                            FormFeedback(isError = false, messages = listOf(success))
-                        }
-                        is OnlineResult.Refused -> {
-                            pending.remove(actionKey)
-                            FormFeedback(isError = true, messages = listOf("Refusé par le serveur : ${result.message}"))
-                        }
-                        is OnlineResult.NeedsConnection ->
-                            FormFeedback(
-                                isError = true,
-                                messages = listOf("Non enregistré : ${result.message} Réessayez une fois la connexion revenue."),
-                            )
-                    }
+                val result = send(actor)
+                if (result is OnlineResult.Done || result is OnlineResult.AcceptedRefreshPending) onAccepted()
+                if (result is OnlineResult.AcceptedRefreshPending) requestSync()
+                feedback.value = actionFeedback(result, success)
                 if (_openOrderId.value != null) loadHistory()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -263,11 +244,34 @@ class ManagerViewModel(
                     val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as MaisonRguigApplication
                     ManagerViewModel(
                         store = app.localRecordStore,
-                        actions = ManagerActions(app.localRecordStore, app.syncEngine),
+                        actions = ManagerActions(app.database, app.localRecordStore, app.syncEngine),
                         syncEngine = app.syncEngine,
                         currentStaff = app.staffSession.current,
+                        requestSync = app.syncScheduler::requestSync,
                     )
                 }
             }
     }
 }
+
+/**
+ * What the screen says after an online action. "Accepted, tablet not updated yet" is neither a
+ * success nor a failure: it says plainly that the server has it and the tablet will catch up, so
+ * staff do not repeat it.
+ */
+internal fun actionFeedback(result: OnlineResult, success: String): FormFeedback =
+    when (result) {
+        OnlineResult.Done -> FormFeedback(isError = false, messages = listOf(success))
+        is OnlineResult.AcceptedRefreshPending ->
+            FormFeedback(
+                isError = false,
+                messages = listOf(REFRESH_PENDING_TITLE, "$REFRESH_PENDING_DETAIL ${result.message}".trim()),
+            )
+        is OnlineResult.Refused -> FormFeedback(isError = true, messages = listOf("Refusé par le serveur : ${result.message}"))
+        is OnlineResult.NeedsConnection ->
+            FormFeedback(isError = true, messages = listOf("Non enregistré : ${result.message} Réessayez une fois la connexion revenue."))
+    }
+
+internal const val REFRESH_PENDING_TITLE = "Enregistré sur le serveur, mais cette tablette n'est pas encore à jour."
+internal const val REFRESH_PENDING_DETAIL =
+    "Ne refaites pas l'action : la tablette se mettra à jour automatiquement à la prochaine synchronisation."

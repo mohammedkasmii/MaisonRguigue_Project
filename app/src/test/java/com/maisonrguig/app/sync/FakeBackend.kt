@@ -29,7 +29,7 @@ class FakeBackend {
         val teams: List<String> = emptyList(),
     )
 
-    private data class Recorded(val hash: String, val tabletCode: String, val result: SubmitResult)
+    private data class Recorded(val hash: String, val tabletCode: String, val commandType: String, val result: SubmitResult)
 
     val tablets = mutableListOf<Tablet>()
     val staff =
@@ -50,6 +50,12 @@ class FakeBackend {
 
     /** Simulates no connection: every call fails as the real API would. */
     var offline = false
+
+    /** Commands are applied, but every download fails, as when the connection drops right after a send. */
+    var failPulls = false
+
+    /** Distinct commands the server processed (replays not counted). */
+    fun processedCommands(commandType: String): Int = commands.values.count { it.commandType == commandType }
 
     /** Applies the next command but loses the response, as after a dropped connection. */
     var loseNextResponse = false
@@ -75,7 +81,7 @@ class FakeBackend {
             }
         }
         val result = apply(tablet, command)
-        commands[command.commandId] = Recorded(hash, tablet.code, result)
+        commands[command.commandId] = Recorded(hash, tablet.code, command.commandType, result)
         if (loseNextResponse) {
             loseNextResponse = false
             return SubmitResult.RetryLater("Délai dépassé")
@@ -401,7 +407,7 @@ class FakeRemoteApi(private val backend: FakeBackend) : RemoteApi {
     }
 
     override suspend fun pullChanges(afterSeq: Long, limit: Int): ChangesDto {
-        if (backend.offline) throw RemoteProblem(FakeBackend.OFFLINE)
+        if (backend.offline || backend.failPulls) throw RemoteProblem(FakeBackend.OFFLINE)
         return backend.changes(checkNotNull(tablet), afterSeq, limit)
     }
 

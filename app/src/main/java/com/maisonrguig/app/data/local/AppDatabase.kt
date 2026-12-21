@@ -20,8 +20,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncStateEntity::class,
         WorkItemEntity::class,
         CatalogueItemEntity::class,
+        OnlineActionEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,6 +37,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun workItemDao(): WorkItemDao
 
     abstract fun catalogueDao(): CatalogueDao
+
+    abstract fun onlineActionDao(): OnlineActionDao
 
     companion object {
         const val FILE_NAME = "maison-rguig.db"
@@ -134,11 +137,26 @@ abstract class AppDatabase : RoomDatabase() {
                 }
             }
 
+        /** v3 → v4: manager actions kept until the tablet has downloaded their result. */
+        val MIGRATION_3_4 =
+            object : Migration(3, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `online_actions` (`commandId` TEXT NOT NULL, `commandType` TEXT NOT NULL, " +
+                            "`targetKey` TEXT NOT NULL, `targetId` TEXT NOT NULL, `minRevision` INTEGER, `reuseKey` TEXT NOT NULL, " +
+                            "`payloadJson` TEXT NOT NULL, `payloadSha256` TEXT NOT NULL, `state` TEXT NOT NULL, `label` TEXT NOT NULL, " +
+                            "`createdAtEpochMs` INTEGER NOT NULL, `acceptedAtEpochMs` INTEGER, PRIMARY KEY(`commandId`))",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_online_actions_targetKey` ON `online_actions` (`targetKey`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_online_actions_reuseKey` ON `online_actions` (`reuseKey`)")
+                }
+            }
+
         const val LEGACY_V1_CODE = "LEGACY_V1_COMMAND"
         const val LEGACY_V1_MESSAGE =
             "Enregistré avant la mise à jour de l'application : reste sur cette tablette et ne peut pas être " +
                 "synchronisé. Ressaisissez-le si d'autres tablettes en ont besoin."
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
     }
 }

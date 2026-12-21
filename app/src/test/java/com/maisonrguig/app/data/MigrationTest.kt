@@ -76,7 +76,7 @@ class MigrationTest {
     }
 
     @Test
-    fun version2OrdersSurviveTheUpgradeToVersion3AndWorkIsDownloadedAgain() {
+    fun version2OrdersSurviveTheUpgradesAndWorkIsDownloadedAgain() {
         SyncedV2Database.create(context, fileName)
 
         val db = AppDatabase.open(context, fileName)
@@ -102,11 +102,42 @@ class MigrationTest {
                 assertTrue(db.catalogueDao().all().isEmpty())
                 assertEquals(0L, db.syncStateDao().get()!!.lastPulledSeq)
                 assertEquals("tablet-id-A", records.deviceSettings()!!.serverTabletId)
+                // Version 4: online manager actions start empty.
+                assertTrue(db.onlineActionDao().all().isEmpty())
 
                 val summary = LocalRecordStore(db).observeOrders().first().single()
                 assertEquals(2, summary.assignedCount)
                 assertEquals(0, summary.doneCount)
                 assertEquals("Karim Exemple", summary.takenByName)
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun version3CatalogueSurvivesTheUpgradeToVersion4() {
+        val file = context.getDatabasePath(fileName).apply { parentFile?.mkdirs() }
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { sqlite ->
+            CommittedSchema.createTables(sqlite, version = 3)
+            sqlite.execSQL(
+                "INSERT INTO device_settings (id, tabletCode, provisionedAtEpochMs, serverTabletId, tabletKind, enrolledAtEpochMs) " +
+                    "VALUES (1, 'A', 1797000000000, 'tablet-id-A', 'counter', 1797000000000)",
+            )
+            sqlite.execSQL(
+                "INSERT INTO catalogue_items (id, name, category, unit, suggestedUnitPriceCentimes, defaultTeamCode, active, revision, serverSeq) " +
+                    "VALUES ('item-1', 'Croissant (fictif)', 'Viennoiserie', 'pièce', 300, 'VIE', 1, 2, 7)",
+            )
+            sqlite.version = 3
+        }
+
+        val db = AppDatabase.open(context, fileName)
+        try {
+            runBlocking {
+                val item = db.catalogueDao().byId("item-1")!!
+                assertEquals("Croissant (fictif)", item.name)
+                assertEquals(2, item.revision)
+                assertTrue(db.onlineActionDao().all().isEmpty())
             }
         } finally {
             db.close()

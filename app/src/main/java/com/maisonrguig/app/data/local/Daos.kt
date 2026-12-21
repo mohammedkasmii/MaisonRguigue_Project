@@ -29,6 +29,8 @@ data class OrderSummaryRow(
     val doneCount: Int,
 )
 
+data class OrderLineIdRow(val id: String, val orderId: String)
+
 /** The order detail header: the order, its upload status, and the names of the people involved. */
 data class OrderDetailRow(
     @Embedded val order: OrderEntity,
@@ -174,6 +176,9 @@ interface LocalRecordDao {
     )
     fun observeOrderDetail(id: String): Flow<OrderDetailRow?>
 
+    @Query("SELECT id, orderId FROM order_lines")
+    fun observeOrderLineIds(): Flow<List<OrderLineIdRow>>
+
     @Query(
         """
         SELECT l.*,
@@ -267,6 +272,37 @@ interface WorkItemDao {
 
     @Query("SELECT * FROM work_items ORDER BY dueLocalDate IS NULL, dueLocalDate, dueLocalTime, serverSeq")
     fun observeAll(): Flow<List<WorkItemEntity>>
+
+    @Query("SELECT * FROM work_items WHERE sourceId = :sourceId LIMIT 1")
+    suspend fun bySourceId(sourceId: String): WorkItemEntity?
+}
+
+@Dao
+interface OnlineActionDao {
+    @Insert
+    suspend fun insert(action: OnlineActionEntity)
+
+    @Query("SELECT * FROM online_actions WHERE commandId = :commandId")
+    suspend fun byCommandId(commandId: String): OnlineActionEntity?
+
+    @Query("SELECT * FROM online_actions WHERE reuseKey = :reuseKey AND state = 'PREPARED' ORDER BY createdAtEpochMs LIMIT 1")
+    suspend fun preparedFor(reuseKey: String): OnlineActionEntity?
+
+    @Query("SELECT * FROM online_actions WHERE targetKey = :targetKey AND state = 'ACCEPTED' LIMIT 1")
+    suspend fun acceptedFor(targetKey: String): OnlineActionEntity?
+
+    @Query("UPDATE online_actions SET state = 'ACCEPTED', acceptedAtEpochMs = :atEpochMs WHERE commandId = :commandId")
+    suspend fun markAccepted(commandId: String, atEpochMs: Long): Int
+
+    @Query("DELETE FROM online_actions WHERE commandId = :commandId")
+    suspend fun delete(commandId: String): Int
+
+    @Query("SELECT * FROM online_actions ORDER BY createdAtEpochMs")
+    suspend fun all(): List<OnlineActionEntity>
+
+    /** Actions applied by the server whose result this tablet has not downloaded yet. */
+    @Query("SELECT * FROM online_actions WHERE state = 'ACCEPTED' ORDER BY acceptedAtEpochMs")
+    fun observeAccepted(): Flow<List<OnlineActionEntity>>
 }
 
 @Dao

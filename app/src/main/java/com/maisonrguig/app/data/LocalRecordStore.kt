@@ -73,6 +73,8 @@ data class OrderListItem(
     /** Production progress, kept apart from collection: articles assigned to a team, and finished. */
     val assignedCount: Int = 0,
     val doneCount: Int = 0,
+    /** Collected or work finished on the server, not yet downloaded to this tablet. */
+    val refreshPending: Boolean = false,
 )
 
 data class PassageListItem(
@@ -88,6 +90,8 @@ data class PassageListItem(
     val problem: String?,
     /** Server work status (a_faire, termine...); null until the work item is downloaded. */
     val workStatus: String? = null,
+    /** Marked done on the server, not yet downloaded to this tablet. */
+    val completionPendingRefresh: Boolean = false,
 )
 
 /** Everything the order detail screen shows, from this tablet's database. */
@@ -98,6 +102,8 @@ data class OrderDetail(
     val takenByName: String?,
     val collectedByName: String?,
     val lines: List<OrderLineDetail>,
+    /** Marked « Récupérée » on the server, not yet downloaded to this tablet. */
+    val collectionPendingRefresh: Boolean = false,
 )
 
 data class OrderLineDetail(
@@ -107,6 +113,8 @@ data class OrderLineDetail(
     val workStatus: String?,
     val workCompletedAtEpochMs: Long?,
     val workCompletedByName: String?,
+    /** Marked done on the server, not yet downloaded to this tablet. */
+    val completionPendingRefresh: Boolean = false,
 ) {
     val needsProduction: Boolean get() = line.teamCode != null
     val isDone: Boolean get() = workStatus == WorkStatus.SERVER_DONE
@@ -298,7 +306,7 @@ class LocalRecordStore(
         }
 
     fun observeOrders(): Flow<List<OrderListItem>> =
-        records.observeOrderSummaries().map { rows ->
+        combine(records.observeOrderSummaries(), observePendingTargets(), observeLineIdsByOrder()) { rows, pending, linesByOrder ->
             rows.map { row ->
                 OrderListItem(
                     id = row.id,
@@ -315,12 +323,15 @@ class LocalRecordStore(
                     problem = row.outboxErrorMessage?.takeIf { row.outboxStatus == OutboxStatus.REJECTED.name },
                     assignedCount = row.assignedCount,
                     doneCount = row.doneCount,
+                    refreshPending =
+                        ManagerActions.orderTarget(row.id) in pending ||
+                            linesByOrder[row.id].orEmpty().any { ManagerActions.workTarget(it) in pending },
                 )
             }
         }
 
     fun observePassageRequests(): Flow<List<PassageListItem>> =
-        records.observePassageSummaries().map { rows ->
+        combine(records.observePassageSummaries(), observePendingTargets()) { rows, pending ->
             rows.map { row ->
                 PassageListItem(
                     id = row.id,
@@ -334,13 +345,14 @@ class LocalRecordStore(
                     createdByName = row.createdByName,
                     problem = row.outboxErrorMessage?.takeIf { row.outboxStatus == OutboxStatus.REJECTED.name },
                     workStatus = row.workStatus,
+                    completionPendingRefresh = ManagerActions.workTarget(row.id) in pending,
                 )
             }
         }
 
     /** One order with its lines; null if this tablet does not have it. */
     fun observeOrderDetail(orderId: String): Flow<OrderDetail?> =
-        combine(records.observeOrderDetail(orderId), records.observeOrderLineDetails(orderId)) { row, lines ->
+        combine(records.observeOrderDetail(orderId), records.observeOrderLineDetails(orderId), observePendingTargets()) { row, lines, pending ->
             row?.let {
                 OrderDetail(
                     order = it.order,
@@ -356,11 +368,26 @@ class LocalRecordStore(
                                 workStatus = line.workStatus,
                                 workCompletedAtEpochMs = line.workCompletedAtEpochMs,
                                 workCompletedByName = line.workCompletedByName,
+                                completionPendingRefresh = ManagerActions.workTarget(line.line.id) in pending,
                             )
                         },
+                    collectionPendingRefresh = ManagerActions.orderTarget(orderId) in pending,
                 )
             }
         }
+
+    /** Targets of actions the server applied but this tablet has not downloaded yet. */
+    fun observePendingTargets(): Flow<Set<String>> =
+        database.onlineActionDao().observeAccepted().map { actions -> actions.map { it.targetKey }.toSet() }
+
+    /** Catalogue edits the server applied that are not on this tablet yet: article ID → name. */
+    fun observeCatalogueChangesPendingRefresh(): Flow<Map<String, String>> =
+        database.onlineActionDao().observeAccepted().map { actions ->
+            actions.filter { it.commandType == CommandTypes.UPSERT_CATALOGUE_ITEM }.associate { it.targetId to it.label }
+        }
+
+    private fun observeLineIdsByOrder(): Flow<Map<String, List<String>>> =
+        records.observeOrderLineIds().map { rows -> rows.groupBy({ it.orderId }, { it.id }) }
 
     /** The downloaded catalogue, active articles first. */
     fun observeCatalogue(): Flow<List<CatalogueItemEntity>> = database.catalogueDao().observeAll()
