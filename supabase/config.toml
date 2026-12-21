@@ -1,0 +1,6 @@
+# Local Supabase stack for development and CI. Every key not set here keeps the CLI default.
+# Hosted projects are configured separately; this file holds no credentials.
+project_id = "maison-rguig"
+
+[db]
+major_version = 17

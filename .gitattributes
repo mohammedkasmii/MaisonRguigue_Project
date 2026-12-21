@@ -4,3 +4,7 @@ gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
 app/schemas/**/*.json text eol=lf
+supabase/**/*.sql text eol=lf
+supabase/**/*.psql text eol=lf
+supabase/**/*.py text eol=lf
+supabase/config.toml text eol=lf
