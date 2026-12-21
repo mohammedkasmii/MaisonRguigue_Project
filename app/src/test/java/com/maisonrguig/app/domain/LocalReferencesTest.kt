@@ -36,4 +36,13 @@ class LocalReferencesTest {
         assertNull(TabletCodes.normalize("ABCD"))
         assertNull(TabletCodes.normalize("A-1"))
     }
+
+    @Test
+    fun readsBackTheSequenceOnlyForThisTabletAndKind() {
+        assertEquals(147L, LocalReferences.sequenceOf("A-0147", "A", ReferenceKind.ORDER))
+        assertEquals(12L, LocalReferences.sequenceOf("A-P0012", "A", ReferenceKind.PASSAGE))
+        assertEquals(null, LocalReferences.sequenceOf("A-P0012", "A", ReferenceKind.ORDER))
+        assertEquals(null, LocalReferences.sequenceOf("B2-0003", "B", ReferenceKind.ORDER))
+        assertEquals(null, LocalReferences.sequenceOf("AB-0003", "A", ReferenceKind.ORDER))
+    }
 }

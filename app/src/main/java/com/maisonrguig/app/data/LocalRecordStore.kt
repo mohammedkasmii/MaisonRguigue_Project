@@ -19,9 +19,9 @@ import com.maisonrguig.app.domain.ValidPassageRequest
 import com.maisonrguig.app.sync.AggregateTypes
 import com.maisonrguig.app.sync.CommandJson
 import com.maisonrguig.app.sync.CommandTypes
-import com.maisonrguig.app.sync.CreateOrderPayloadV1
-import com.maisonrguig.app.sync.CreatePassagePayloadV1
-import com.maisonrguig.app.sync.OrderLinePayloadV1
+import com.maisonrguig.app.sync.CreateOrderPayload
+import com.maisonrguig.app.sync.CreatePassagePayload
+import com.maisonrguig.app.sync.OrderLinePayload
 import com.maisonrguig.app.sync.OutboxStatus
 import com.maisonrguig.app.sync.SyncStatus
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +34,12 @@ class TabletNotProvisionedException : IllegalStateException("Cette tablette n'a 
 
 class InvalidTabletCodeException(raw: String) :
     IllegalArgumentException("Code tablette invalide : « $raw ». Une lettre suivie d'au plus deux lettres ou chiffres.")
+
+class TabletCodeMismatchException(local: String, server: String) :
+    IllegalStateException(
+        "Cette tablette utilise déjà le code $local, mais le compte connecté correspond à la tablette $server. " +
+            "Connectez le compte de la tablette $local.",
+    )
 
 class TabletAlreadyProvisionedException(existing: String) :
     IllegalStateException("Cette tablette utilise déjà le code $existing ; il ne peut pas être modifié.")
@@ -53,6 +59,11 @@ data class OrderListItem(
     val pickupLocalTime: String,
     val totalCentimes: Long,
     val syncStatus: SyncStatus,
+    val tabletCode: String,
+    /** Who took the order, from the staff directory; null if unknown on this tablet. */
+    val takenByName: String?,
+    /** The server's French explanation when the upload was refused. */
+    val problem: String?,
 )
 
 data class PassageListItem(
@@ -63,6 +74,9 @@ data class PassageListItem(
     val unit: String,
     val teamCode: String?,
     val syncStatus: SyncStatus,
+    val tabletCode: String,
+    val createdByName: String?,
+    val problem: String?,
 )
 
 /**
@@ -83,6 +97,8 @@ class LocalRecordStore(
 
     fun observeTabletCode(): Flow<String?> = records.observeDeviceSettings().map { it?.tabletCode }
 
+    fun observeDeviceSettings(): Flow<DeviceSettingsEntity?> = records.observeDeviceSettings()
+
     /** Assigns this tablet's code once. Re-entering the same code is accepted; a different code is refused. */
     suspend fun provisionTablet(rawCode: String): String {
         val code = TabletCodes.normalize(rawCode) ?: throw InvalidTabletCodeException(rawCode)
@@ -101,7 +117,32 @@ class LocalRecordStore(
         }
     }
 
-    suspend fun createOrder(order: ValidOrder): SavedRecord =
+    /**
+     * Records the server enrollment. The server assigns the tablet code; a tablet that already has a
+     * different local code is refused, because its existing references would collide.
+     */
+    suspend fun recordEnrollment(serverCode: String, serverTabletId: String, tabletKind: String): String =
+        database.withTransaction {
+            val existing = records.deviceSettings()
+            if (existing == null) {
+                records.insertDeviceSettings(
+                    DeviceSettingsEntity(
+                        tabletCode = serverCode,
+                        provisionedAtEpochMs = clock.millis(),
+                        serverTabletId = serverTabletId,
+                        tabletKind = tabletKind,
+                        enrolledAtEpochMs = clock.millis(),
+                    ),
+                )
+            } else {
+                if (existing.tabletCode != serverCode) throw TabletCodeMismatchException(existing.tabletCode, serverCode)
+                records.recordEnrollment(serverTabletId, tabletKind, clock.millis())
+            }
+            serverCode
+        }
+
+    /** [actorStaffId] is the signed-in staff member; they are recorded as taking the order and assigning its teams. */
+    suspend fun createOrder(order: ValidOrder, actorStaffId: String): SavedRecord =
         database.withTransaction {
             val tabletCode = requireTabletCode()
             val reference = LocalReferences.format(tabletCode, ReferenceKind.ORDER, nextSequence(ReferenceKind.ORDER))
@@ -122,6 +163,7 @@ class LocalRecordStore(
                         lineTotalCentimes = line.lineTotalCentimes,
                         instructions = line.instructions,
                         teamCode = line.teamCode,
+                        assignedByStaffId = line.teamCode?.let { actorStaffId },
                     )
                 }
             val entity =
@@ -139,13 +181,15 @@ class LocalRecordStore(
                     totalCentimes = order.totalCentimes,
                     createdAtEpochMs = now,
                     revision = 1,
+                    takenByStaffId = actorStaffId,
                 )
             val payloadJson =
                 CommandJson.encode(
-                    CreateOrderPayloadV1(
+                    CreateOrderPayload(
                         orderId = orderId,
                         reference = reference,
                         tabletCode = tabletCode,
+                        actorStaffId = actorStaffId,
                         customerName = entity.customerName,
                         customerPhone = entity.customerPhone,
                         pickupLocalDate = pickupDate,
@@ -156,7 +200,7 @@ class LocalRecordStore(
                         createdAtEpochMs = now,
                         lines =
                             lines.map { line ->
-                                OrderLinePayloadV1(
+                                OrderLinePayload(
                                     lineId = line.id,
                                     lineNumber = line.lineNumber,
                                     articleName = line.articleName,
@@ -176,7 +220,7 @@ class LocalRecordStore(
             SavedRecord(id = orderId, reference = reference, commandId = commandId)
         }
 
-    suspend fun createPassageRequest(request: ValidPassageRequest): SavedRecord =
+    suspend fun createPassageRequest(request: ValidPassageRequest, actorStaffId: String): SavedRecord =
         database.withTransaction {
             val tabletCode = requireTabletCode()
             val reference =
@@ -195,13 +239,15 @@ class LocalRecordStore(
                     note = request.note,
                     workStatus = WorkStatus.A_FAIRE,
                     createdAtEpochMs = now,
+                    createdByStaffId = actorStaffId,
                 )
             val payloadJson =
                 CommandJson.encode(
-                    CreatePassagePayloadV1(
+                    CreatePassagePayload(
                         requestId = requestId,
                         reference = reference,
                         tabletCode = tabletCode,
+                        actorStaffId = actorStaffId,
                         articleName = entity.articleName,
                         quantityMilli = entity.quantityMilli,
                         unit = entity.unit,
@@ -226,7 +272,10 @@ class LocalRecordStore(
                     pickupLocalDate = row.pickupLocalDate,
                     pickupLocalTime = row.pickupLocalTime,
                     totalCentimes = row.totalCentimes,
-                    syncStatus = SyncStatus.fromOutboxStatus(row.outboxStatus),
+                    syncStatus = SyncStatus.fromOutboxStatus(row.outboxStatus, row.outboxErrorCode),
+                    tabletCode = row.tabletCode,
+                    takenByName = row.takenByName,
+                    problem = row.outboxErrorMessage?.takeIf { row.outboxStatus == OutboxStatus.REJECTED.name },
                 )
             }
         }
@@ -241,7 +290,10 @@ class LocalRecordStore(
                     quantityMilli = row.quantityMilli,
                     unit = row.unit,
                     teamCode = row.teamCode,
-                    syncStatus = SyncStatus.fromOutboxStatus(row.outboxStatus),
+                    syncStatus = SyncStatus.fromOutboxStatus(row.outboxStatus, row.outboxErrorCode),
+                    tabletCode = row.tabletCode,
+                    createdByName = row.createdByName,
+                    problem = row.outboxErrorMessage?.takeIf { row.outboxStatus == OutboxStatus.REJECTED.name },
                 )
             }
         }

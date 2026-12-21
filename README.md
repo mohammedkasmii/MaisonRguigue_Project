@@ -59,6 +59,26 @@ Limits of this design:
 
 The development PINs for the fictional staff are listed in `supabase/seed.sql`. They exist only in the local stack.
 
+### Connect the app to a backend
+
+The app reads the backend address and its public (anon/publishable) key at build time. Without them it works offline only and says so in the sync banner. Never put the service-role key in the app.
+
+1. Start the local stack and note `API_URL` and `ANON_KEY` from `supabase status -o env`.
+2. Add them to `~/.gradle/gradle.properties` (outside the repository). The Android emulator reaches the computer at `10.0.2.2`:
+
+   ```properties
+   maisonrguig.supabaseUrl=http://10.0.2.2:54321
+   maisonrguig.supabaseKey=<ANON_KEY>
+   ```
+
+   CI can use the environment variables `MAISONRGUIG_SUPABASE_URL` and `MAISONRGUIG_SUPABASE_KEY` instead. Debug builds allow plain HTTP only to the emulator host and localhost; release builds require HTTPS.
+3. Enroll a tablet: `python3 supabase/scripts/dev_tablets.py enroll A counter`. Type the printed email and password on the app's tablet sign-in screen. The server decides the tablet code.
+4. Choose a staff member and enter their development PIN (for example, the fictional caissier uses `333333`).
+
+**Upgrading a tablet from the offline-only version (database v1):** the tablet keeps its code and its records, and opens on the tablet sign-in screen. It must sign in with the account for that same code; an account for another code is refused. **Orders and passage requests that were still waiting to sync under v1 stay on that tablet and will never sync.** v1 did not record who took them, and the server requires that. The upgrade marks them « Reste sur cette tablette » with an explanation, and never sends them. The sync banner counts them on their own line, not as sent or as refused by the server. If other tablets need them, re-enter them after signing in. New records sync normally, and numbering continues after the old ones.
+
+Backend CI also runs `TwoTabletSupabaseIntegrationTest`: app databases against the real local stack. An order taken offline on tablet A is received once on tablet B with its reference and staff, and a production tablet receives only its team's work items.
+
 ## Development workflow
 
 - Claude Code implements the app in focused changes on feature branches.

@@ -11,6 +11,9 @@ import java.time.ZoneOffset
 
 /** Fictional data only. */
 object TestFixtures {
+    /** The fictional caissier from supabase/seed.sql (development PIN 333333). */
+    const val ACTOR_ID = "10000000-0000-4000-8000-000000000003"
+
     val fixedClock: Clock = Clock.fixed(Instant.parse("2026-12-20T09:00:00Z"), ZoneOffset.UTC)
 
     fun order(customerName: String = "Client Fictif"): ValidOrder =

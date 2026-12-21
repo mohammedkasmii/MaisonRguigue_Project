@@ -1,5 +1,6 @@
 package com.maisonrguig.app.sync
 
+import com.maisonrguig.app.data.local.AppDatabase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -8,10 +9,11 @@ import org.junit.Test
 
 class CommandJsonTest {
     private val passage =
-        CreatePassagePayloadV1(
+        CreatePassagePayload(
             requestId = "req-1",
             reference = "A-P0001",
             tabletCode = "A",
+            actorStaffId = "10000000-0000-4000-8000-000000000002",
             articleName = "Croissant (fictif)",
             quantityMilli = 60_000,
             unit = "pièce",
@@ -23,7 +25,9 @@ class CommandJsonTest {
     @Test
     fun payloadRoundTripsAndIncludesSchemaVersion() {
         val json = CommandJson.encode(passage)
-        assertTrue(json.contains("\"schemaVersion\":1"))
+        // The server accepts only version 2, which names the acting staff member.
+        assertTrue(json.contains("\"schemaVersion\":2"))
+        assertTrue(json.contains("\"actorStaffId\":\"10000000-0000-4000-8000-000000000002\""))
         assertEquals(passage, CommandJson.decodePassage(json))
     }
 
@@ -50,6 +54,8 @@ class CommandJsonTest {
         assertEquals(SyncStatus.SYNCING, SyncStatus.fromOutboxStatus("IN_FLIGHT"))
         assertEquals(SyncStatus.SYNCED, SyncStatus.fromOutboxStatus("ACCEPTED"))
         assertEquals(SyncStatus.NEEDS_ATTENTION, SyncStatus.fromOutboxStatus("REJECTED"))
+        assertEquals(SyncStatus.NEEDS_ATTENTION, SyncStatus.fromOutboxStatus("REJECTED", "ORDER_INVALID"))
+        assertEquals(SyncStatus.LOCAL_ONLY, SyncStatus.fromOutboxStatus("REJECTED", AppDatabase.LEGACY_V1_CODE))
         assertEquals(SyncStatus.MISSING_COMMAND, SyncStatus.fromOutboxStatus(null))
     }
 }

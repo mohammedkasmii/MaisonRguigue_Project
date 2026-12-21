@@ -1,16 +1,25 @@
 package com.maisonrguig.app.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** Single row (id = 1): the code this tablet uses in every reference. Written once, never updated. */
+/**
+ * Single row (id = 1): the code this tablet uses in every reference. The code is written once and
+ * never changed. The enrollment columns are filled when the tablet signs in to the shared backend,
+ * which assigns the code (v2).
+ */
 @Entity(tableName = "device_settings")
 data class DeviceSettingsEntity(
     @PrimaryKey val id: Int = SINGLETON_ID,
     val tabletCode: String,
     val provisionedAtEpochMs: Long,
+    val serverTabletId: String? = null,
+    /** "counter" or "production" (domain/Staff.kt TabletKind). */
+    val tabletKind: String? = null,
+    val enrolledAtEpochMs: Long? = null,
 ) {
     companion object {
         const val SINGLETON_ID = 1
@@ -44,6 +53,12 @@ data class OrderEntity(
     val totalCentimes: Long,
     val createdAtEpochMs: Long,
     val revision: Int,
+    /** Staff member who took the order. Null only for development rows created before v2. */
+    val takenByStaffId: String? = null,
+    /** LOCAL: created on this tablet (sync status from the outbox). REMOTE: received from the server. */
+    @ColumnInfo(defaultValue = RecordOrigin.LOCAL) val origin: String = RecordOrigin.LOCAL,
+    /** Server change number once known; null while only on this tablet. */
+    val serverSeq: Long? = null,
 )
 
 @Entity(
@@ -69,6 +84,8 @@ data class OrderLineEntity(
     val lineTotalCentimes: Long,
     val instructions: String?,
     val teamCode: String?,
+    /** Who assigned the team; set whenever teamCode is set (v2). */
+    val assignedByStaffId: String? = null,
 )
 
 /** Shop-display production request (*passage*): no customer, no price. */
@@ -87,6 +104,9 @@ data class PassageRequestEntity(
     val note: String?,
     val workStatus: String,
     val createdAtEpochMs: Long,
+    val createdByStaffId: String? = null,
+    @ColumnInfo(defaultValue = RecordOrigin.LOCAL) val origin: String = RecordOrigin.LOCAL,
+    val serverSeq: Long? = null,
 )
 
 /**
@@ -115,7 +135,73 @@ data class OutboxCommandEntity(
     val lastAttemptAtEpochMs: Long?,
     val lastError: String?,
     val createdAtEpochMs: Long,
+    /** Server refusal code (for example ACTOR_INACTIVE) when status is REJECTED (v2). */
+    val lastErrorCode: String? = null,
 )
+
+/** Staff directory downloaded from the server (public.pull_directory). Replaced on every download. */
+@Entity(tableName = "staff_directory")
+data class StaffEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val active: Boolean,
+    /** Comma-separated role names (admin, manager, caissier, production). */
+    val roles: String,
+    /** Comma-separated team codes. */
+    val teamCodes: String,
+    val pinHash: String?,
+)
+
+@Entity(tableName = "teams")
+data class TeamEntity(
+    @PrimaryKey val code: String,
+    val name: String,
+    val active: Boolean,
+)
+
+/**
+ * Production work downloaded from the server (one per assigned order article or passage request).
+ * Production tablets receive only their teams' items, with no customer, price, or payment data.
+ */
+@Entity(tableName = "work_items", indices = [Index(value = ["teamCode", "status"])])
+data class WorkItemEntity(
+    @PrimaryKey val id: String,
+    /** order_item or passage. */
+    val sourceType: String,
+    /** Order or passage reference, e.g. "A-0147". */
+    val sourceReference: String,
+    val teamCode: String,
+    val articleName: String,
+    val quantityMilli: Long,
+    val unit: String,
+    val instructions: String?,
+    val dueLocalDate: String?,
+    val dueLocalTime: String?,
+    /** a_faire, en_preparation or termine (server values). */
+    val status: String,
+    val serverSeq: Long,
+)
+
+/** Single row (id = 1): download position and the last sync outcome shown to staff. */
+@Entity(tableName = "sync_state")
+data class SyncStateEntity(
+    @PrimaryKey val id: Int = SINGLETON_ID,
+    /** Highest server change number stored on this tablet. */
+    val lastPulledSeq: Long = 0,
+    val lastAttemptAtEpochMs: Long? = null,
+    val lastSuccessAtEpochMs: Long? = null,
+    /** Why the last attempt did not complete, in French; null after a complete sync. */
+    val lastProblem: String? = null,
+) {
+    companion object {
+        const val SINGLETON_ID = 1
+    }
+}
+
+object RecordOrigin {
+    const val LOCAL = "LOCAL"
+    const val REMOTE = "REMOTE"
+}
 
 /** Lifecycle values from PROJECT_PLAN.md §3.2. Only CONFIRMEE is used in this PR. */
 object OrderLifecycle {
