@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.compose.material3.MaterialTheme
+import com.maisonrguig.app.ui.theme.MaisonTheme
 import com.maisonrguig.app.ui.HomeScreen
 import com.maisonrguig.app.ui.HomeViewModel
 
@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
             app.syncScheduler.requestSync()
         }
         setContent {
-            MaterialTheme {
+            MaisonTheme {
                 HomeScreen(viewModel)
             }
         }

@@ -14,7 +14,10 @@ fun syncBannerLines(banner: SyncBanner): List<BannerLine> =
         add(
             BannerLine(
                 when {
-                    banner.pending == 0 && banner.localOnly == 0 -> "Tous les enregistrements de cette tablette sont envoyés."
+                    // "Accepted" only when nothing is waiting, refused, or kept back; otherwise say only that
+                    // nothing is waiting, and the lines below explain the refused or kept-back records.
+                    banner.pending == 0 && banner.rejected == 0 && banner.localOnly == 0 ->
+                        "Tous les enregistrements de cette tablette ont été acceptés par le serveur."
                     banner.pending == 0 -> "Aucun enregistrement n'attend l'envoi."
                     banner.pending == 1 -> "1 enregistrement attend l'envoi : les autres tablettes ne l'ont pas encore."
                     else -> "${banner.pending} enregistrements attendent l'envoi : les autres tablettes ne les ont pas encore."

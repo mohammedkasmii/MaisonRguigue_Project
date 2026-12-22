@@ -9,7 +9,10 @@ import java.time.format.ResolverStyle
 /** Oujda wall-clock pickups are stored as local date + local time + this zone (PROJECT_PLAN.md §7). */
 const val BAKERY_TIME_ZONE = "Africa/Casablanca"
 
-/** Raw form input, exactly as typed. */
+/**
+ * Raw form input, exactly as typed. [catalogueItemId] is set when the article was chosen from the
+ * catalogue (empty for a manual article); the name, price and team can still be changed.
+ */
 data class OrderLineDraft(
     val articleName: String = "",
     val quantity: String = "",
@@ -17,6 +20,7 @@ data class OrderLineDraft(
     val unitPrice: String = "",
     val instructions: String = "",
     val teamCode: String = "",
+    val catalogueItemId: String = "",
 )
 
 data class OrderDraft(
@@ -44,6 +48,8 @@ data class ValidOrderLine(
     val lineTotalCentimes: Long,
     val instructions: String?,
     val teamCode: String?,
+    /** Catalogue article the line came from; null for a manual article. */
+    val catalogueItemId: String? = null,
 )
 
 data class ValidOrder(
@@ -157,7 +163,8 @@ object DraftValidator {
             unitPriceCentimes = price,
             lineTotalCentimes = lineTotal,
             instructions = line.instructions.trim().ifEmpty { null },
-            teamCode = line.teamCode.trim().ifEmpty { null },
+            teamCode = line.teamCode.trim().uppercase().ifEmpty { null },
+            catalogueItemId = line.catalogueItemId.trim().ifEmpty { null },
         )
     }
 

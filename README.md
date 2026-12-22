@@ -37,11 +37,11 @@ supabase db reset                                           # rebuild the local 
 
 ### How tablets reach the data
 
-- Tables live in a private `app` schema that the REST API does not expose. A tablet can call exactly three functions: `submit_command`, `pull_directory`, and `pull_changes`. Admin functions (`admin_*`) need the service role.
+- Tables live in a private `app` schema that the REST API does not expose. A tablet can call exactly four functions: `submit_command`, `pull_directory`, `pull_changes`, and `order_history` (Manager and Admin, counter tablets only). Admin functions (`admin_*`) need the service role.
 - `submit_command` applies a command at most once. Sending the same command again returns the original result; reusing its ID with other content is refused. A refusal is recorded with a code and a French message and does not block other commands. Unexpected server errors are not recorded, so the tablet retries.
 - Each command is checked against current server records: the tablet must be enrolled and active, and the acting staff member must be active and allowed to perform the action (Admin, Manager, Caissier take orders; Admin and Manager create *passage* requests). Totals are recalculated and a mismatch is refused, never corrected.
 - The order, its lines, its production work items, and its audit events are written in one transaction. Audit events and processed commands cannot be updated or deleted.
-- Counter tablets download orders, *passage* requests, and work items. Production tablets download only their teams' work items, which contain no customer, price, or payment data.
+- Counter tablets download orders, *passage* requests, work items, and the article catalogue. Production tablets download only their teams' work items, which contain no customer, price, or payment data, and never the catalogue (it holds prices).
 
 ### Staff identity on shared tablets (offline pilot)
 
@@ -78,6 +78,62 @@ The app reads the backend address and its public (anon/publishable) key at build
 **Upgrading a tablet from the offline-only version (database v1):** the tablet keeps its code and its records, and opens on the tablet sign-in screen. It must sign in with the account for that same code; an account for another code is refused. **Orders and passage requests that were still waiting to sync under v1 stay on that tablet and will never sync.** v1 did not record who took them, and the server requires that. The upgrade marks them « Reste sur cette tablette » with an explanation, and never sends them. The sync banner counts them on their own line, not as sent or as refused by the server. If other tablets need them, re-enter them after signing in. New records sync normally, and numbering continues after the old ones.
 
 Backend CI also runs `TwoTabletSupabaseIntegrationTest`: app databases against the real local stack. An order taken offline on tablet A is received once on tablet B with its reference and staff, and a production tablet receives only its team's work items.
+
+## Manager demo
+
+What the bakery owner can use (Manager or Admin signed in on a counter tablet):
+
+| Screen | What it does | Needs a connection? |
+|---|---|---|
+| Tableau de bord | Counts and lists by **pickup** date in Africa/Casablanca: Aujourd'hui, À venir, En retard (highlighted), Récupérées, Toutes. Search by reference, customer name, or telephone. | No (reads the tablet) |
+| Nouvelle saisie | Orders with several articles, from the catalogue or typed by hand; agreed price editable; team preselected from the article, can be changed. Known customers are suggested by telephone. | No: saved on the tablet, sent later |
+| Order detail | Customer, pickup, every article with its team and who assigned it, prices, total, sync state, who took the order; « Marquer terminé » per article; « Marquer « Récupérée » »; history. | Actions and history: yes |
+| Catalogue | Add, edit, deactivate articles: name, category, unit, suggested price, default team. | Saving: yes |
+| Production passage | Shop requests with their production state; « Marquer terminé ». | Marking done: yes |
+
+The Caissier sees « Commandes » (dashboard and search) and « Nouvelle commande » only: no catalogue management, no collection, no history. Production staff have no screen yet.
+
+Rules in this version (**provisional: to confirm with the owner**):
+
+- A catalogue price is a suggestion. Each order line keeps the agreed name and price; later catalogue changes never change an existing order. A typed article is never added to the catalogue.
+- Catalogue names are unique, ignoring case. A deactivated article is no longer offered, but existing orders keep it.
+- Production progress and collection are separate. An order can be marked « Récupérée » only when every article assigned to a team is marked done, or with a written reason that goes into the history.
+- Only Manager and Admin mark work done or collect an order. The Caissier cannot.
+- Catalogue edits, work completion, and collection are sent to the server immediately: they are refused with a clear message without a connection. A retry sends the same action again (even after a restart), so it is never applied twice.
+- If the server accepts one of these actions but the tablet cannot download the result right away, the screen says « Enregistré sur le serveur, mais cette tablette n'est pas encore à jour » and does not claim the tablet is updated. The order, article, or work item is marked « tablette pas encore à jour », its button (or the catalogue « Enregistrer ») is disabled, and a new attempt is not sent. The tablet catches up at the next successful sync (requested automatically, also after a restart); the mark then disappears.
+- « En retard »: not yet collected and the pickup time has passed. Orders keep their pickup time in Oujda local time.
+- History names people as **reported by the authenticated tablet** (see above).
+
+### One-emulator demo (Mac, local Supabase)
+
+Fictional data only. About 15 minutes.
+
+**Lighter local stack for a laptop with limited resources.** The app needs only Postgres, Auth, the REST API, and the Kong gateway, so the other Supabase services can stay off:
+
+```sh
+colima start --cpu 2 --memory 4          # use the CPU/memory values that worked in the PR #4 emulator run, if different
+supabase start -x studio,postgres-meta,imgproxy,storage-api,realtime,edge-runtime,logflare,vector,supavisor,mailpit
+supabase status -o env                    # API_URL and ANON_KEY
+```
+
+Studio is not available with these exclusions; the demo does not need it. `supabase stop` frees the memory afterwards. (Exclusion names from the Supabase CLI documentation.)
+
+1. Start the stack as above (it applies the migrations and the fictional catalogue). Put `API_URL`/`ANON_KEY` in `~/.gradle/gradle.properties` as in « Connect the app to a backend », with `http://10.0.2.2:54321`.
+2. `python3 supabase/scripts/dev_tablets.py enroll A counter`, then `./gradlew :app:installDebug` on a tablet-size emulator (for example Pixel Tablet, API 35), landscape.
+3. In the app: type the printed email and password. Choose **Nadia Exemple (manager)**, PIN **222222**.
+4. **Catalogue** → « + Ajouter un article »: `Couronne des rois (démo)`, category `Pâtisserie`, unit `pièce`, price `180,00`, team `PAT` → « Enregistrer sur le serveur ». It appears in the list. Edit « Croissant » to `3,20` and save.
+5. **Nouvelle saisie** → telephone `0612345678`, name `Client Démo`, « Aujourd'hui », time one hour from now. Article 1: « Choisir dans le catalogue » → Couronne des rois; change the price to `170,00`. « + Ajouter un article »: type `Plateau sur mesure (démo)`, quantity 1, price `90,00`, team VIE. The total shows `260,00 MAD`.
+6. Turn on **airplane mode**. « Enregistrer la commande »: it is saved with its reference and « En attente de synchronisation ». The banner says 1 record waits.
+7. Turn airplane mode off, tap « Synchroniser maintenant ». The badge disappears; the banner says every record was accepted by the server.
+8. **Tableau de bord**: « Aujourd'hui » counts the order, « Production 0/2 terminé(s) ». Search `0612`, `demo`, then the reference.
+9. Open the order: customer, pickup, both articles with team and « assignée par Nadia Exemple », prices, total. History: « Commande enregistrée », two team assignments, each « Par Nadia Exemple (Manager) · tablette A ».
+10. « Marquer « Récupérée » » now asks for a reason (2 articles unfinished): cancel. Turn on airplane mode, tap « Marquer terminé » on article 1: « Non enregistré : … Réessayez ». Turn it off and tap again: « Terminé ». Mark article 2 done: the order shows « Prête à récupérer ».
+11. « Marquer « Récupérée » » → « Confirmer ». The order shows « Récupérée le … · enregistré par Nadia Exemple »; the history ends with « Récupérée par le client »; the dashboard moves it to « Récupérées ».
+12. Back in **Catalogue**, change Couronne des rois to `200,00`. Reopen the order: its price is still `170,00 MAD`.
+13. Optional: « Changer de personne » → **Karim Exemple (caissier)**, PIN 333333: only « Commandes » and « Nouvelle commande »; no catalogue, no buttons on the order, no history.
+Note: « accepted on the server, tablet not updated yet » needs the connection to drop in the split second between the send and the download, which cannot be reproduced reliably by hand. It is covered by `ManagerFlowTest` (fake server, with an app restart) and `TwoTabletSupabaseIntegrationTest` (real local stack). If it ever appears: the message « Enregistré sur le serveur, mais cette tablette n'est pas encore à jour », a « … tablette pas encore à jour » pill, the button disabled until the next sync. Do not repeat the action.
+
+To see « En retard », create an order for today with a time already past.
 
 ## Development workflow
 

@@ -34,6 +34,10 @@ enum class TabletKind(val wireName: String) {
 enum class Permission(private val allowed: Set<StaffRole>) {
     CREATE_ORDER(setOf(StaffRole.ADMIN, StaffRole.MANAGER, StaffRole.CAISSIER)),
     CREATE_PASSAGE(setOf(StaffRole.ADMIN, StaffRole.MANAGER)),
+    MANAGE_CATALOGUE(setOf(StaffRole.ADMIN, StaffRole.MANAGER)),
+    COMPLETE_WORK(setOf(StaffRole.ADMIN, StaffRole.MANAGER)),
+    COLLECT_ORDER(setOf(StaffRole.ADMIN, StaffRole.MANAGER)),
+    VIEW_AUDIT(setOf(StaffRole.ADMIN, StaffRole.MANAGER)),
     ;
 
     fun grantedTo(roles: Set<StaffRole>): Boolean = roles.any { it in allowed }

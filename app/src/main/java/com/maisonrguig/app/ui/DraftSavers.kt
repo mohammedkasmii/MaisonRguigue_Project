@@ -13,14 +13,14 @@ import com.maisonrguig.app.domain.PassageDraft
  */
 
 private const val ORDER_HEADER_FIELDS = 5
-private const val ORDER_LINE_FIELDS = 6
+private const val ORDER_LINE_FIELDS = 7
 
 internal val OrderDraftSaver: Saver<OrderDraft, Any> =
     listSaver(
         save = { draft ->
             listOf(draft.customerName, draft.customerPhone, draft.pickupDate, draft.pickupTime, draft.description) +
                 draft.lines.flatMap { line ->
-                    listOf(line.articleName, line.quantity, line.unit, line.unitPrice, line.instructions, line.teamCode)
+                    listOf(line.articleName, line.quantity, line.unit, line.unitPrice, line.instructions, line.teamCode, line.catalogueItemId)
                 }
         },
         restore = { values ->
@@ -33,6 +33,7 @@ internal val OrderDraftSaver: Saver<OrderDraft, Any> =
                         unitPrice = f[3],
                         instructions = f[4],
                         teamCode = f[5],
+                        catalogueItemId = f[6],
                     )
                 }
             OrderDraft(

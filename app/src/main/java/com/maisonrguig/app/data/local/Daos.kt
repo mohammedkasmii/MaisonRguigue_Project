@@ -1,6 +1,7 @@
 package com.maisonrguig.app.data.local
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -12,6 +13,8 @@ data class OrderSummaryRow(
     val id: String,
     val reference: String,
     val customerName: String,
+    val customerPhone: String,
+    val lifecycleState: String,
     val pickupLocalDate: String,
     val pickupLocalTime: String,
     val totalCentimes: Long,
@@ -21,6 +24,30 @@ data class OrderSummaryRow(
     val outboxErrorCode: String?,
     val tabletCode: String,
     val takenByName: String?,
+    /** Lines assigned to a production team, and how many of those the server reports finished. */
+    val assignedCount: Int,
+    val doneCount: Int,
+)
+
+data class OrderLineIdRow(val id: String, val orderId: String)
+
+/** The order detail header: the order, its upload status, and the names of the people involved. */
+data class OrderDetailRow(
+    @Embedded val order: OrderEntity,
+    val outboxStatus: String?,
+    val outboxErrorMessage: String?,
+    val outboxErrorCode: String?,
+    val takenByName: String?,
+    val collectedByName: String?,
+)
+
+/** One order line with who assigned it and its production state (null until the work is downloaded). */
+data class OrderLineDetailRow(
+    @Embedded val line: OrderLineEntity,
+    val assignedByName: String?,
+    val workStatus: String?,
+    val workCompletedAtEpochMs: Long?,
+    val workCompletedByName: String?,
 )
 
 data class PassageSummaryRow(
@@ -36,6 +63,8 @@ data class PassageSummaryRow(
     val outboxErrorCode: String?,
     val tabletCode: String,
     val createdByName: String?,
+    /** Production state from the server; null until its work item is downloaded. */
+    val workStatus: String?,
 )
 
 @Dao
@@ -93,12 +122,15 @@ interface LocalRecordDao {
 
     @Query(
         """
-        SELECT o.id, o.reference, o.customerName, o.pickupLocalDate, o.pickupLocalTime,
+        SELECT o.id, o.reference, o.customerName, o.customerPhone, o.lifecycleState, o.pickupLocalDate, o.pickupLocalTime,
                o.totalCentimes, o.createdAtEpochMs, o.tabletCode,
                CASE WHEN o.origin = 'REMOTE' THEN 'ACCEPTED' ELSE c.status END AS outboxStatus,
                c.lastError AS outboxErrorMessage,
                c.lastErrorCode AS outboxErrorCode,
-               s.displayName AS takenByName
+               s.displayName AS takenByName,
+               (SELECT COUNT(*) FROM order_lines l WHERE l.orderId = o.id AND l.teamCode IS NOT NULL) AS assignedCount,
+               (SELECT COUNT(*) FROM order_lines l JOIN work_items w ON w.sourceId = l.id
+                 WHERE l.orderId = o.id AND l.teamCode IS NOT NULL AND w.status = 'termine') AS doneCount
         FROM orders o
         LEFT JOIN outbox_commands c
                ON c.aggregateId = o.id AND c.commandType = 'CREATE_ORDER'
@@ -115,24 +147,80 @@ interface LocalRecordDao {
                CASE WHEN p.origin = 'REMOTE' THEN 'ACCEPTED' ELSE c.status END AS outboxStatus,
                c.lastError AS outboxErrorMessage,
                c.lastErrorCode AS outboxErrorCode,
-               s.displayName AS createdByName
+               s.displayName AS createdByName,
+               w.status AS workStatus
         FROM passage_requests p
         LEFT JOIN outbox_commands c
                ON c.aggregateId = p.id AND c.commandType = 'CREATE_PASSAGE_REQUEST'
         LEFT JOIN staff_directory s ON s.id = p.createdByStaffId
+        LEFT JOIN work_items w ON w.sourceId = p.id
         ORDER BY p.createdAtEpochMs DESC, p.reference DESC
         """,
     )
     fun observePassageSummaries(): Flow<List<PassageSummaryRow>>
+
+    @Query(
+        """
+        SELECT o.*,
+               CASE WHEN o.origin = 'REMOTE' THEN 'ACCEPTED' ELSE c.status END AS outboxStatus,
+               c.lastError AS outboxErrorMessage,
+               c.lastErrorCode AS outboxErrorCode,
+               taker.displayName AS takenByName,
+               collector.displayName AS collectedByName
+        FROM orders o
+        LEFT JOIN outbox_commands c ON c.aggregateId = o.id AND c.commandType = 'CREATE_ORDER'
+        LEFT JOIN staff_directory taker ON taker.id = o.takenByStaffId
+        LEFT JOIN staff_directory collector ON collector.id = o.collectedByStaffId
+        WHERE o.id = :id
+        """,
+    )
+    fun observeOrderDetail(id: String): Flow<OrderDetailRow?>
+
+    @Query("SELECT id, orderId FROM order_lines")
+    fun observeOrderLineIds(): Flow<List<OrderLineIdRow>>
+
+    @Query(
+        """
+        SELECT l.*,
+               assigner.displayName AS assignedByName,
+               w.status AS workStatus,
+               w.completedAtEpochMs AS workCompletedAtEpochMs,
+               finisher.displayName AS workCompletedByName
+        FROM order_lines l
+        LEFT JOIN staff_directory assigner ON assigner.id = l.assignedByStaffId
+        LEFT JOIN work_items w ON w.sourceId = l.id
+        LEFT JOIN staff_directory finisher ON finisher.id = w.completedByStaffId
+        WHERE l.orderId = :orderId
+        ORDER BY l.lineNumber
+        """,
+    )
+    fun observeOrderLineDetails(orderId: String): Flow<List<OrderLineDetailRow>>
+
+    /** Applies the server's state of an order this tablet already has (collection, revision). */
+    @Query(
+        """
+        UPDATE orders
+        SET lifecycleState = :lifecycleState, revision = :revision, serverSeq = :serverSeq,
+            collectedAtEpochMs = :collectedAtEpochMs, collectedByStaffId = :collectedByStaffId,
+            collectionOverrideReason = :collectionOverrideReason
+        WHERE id = :id
+        """,
+    )
+    suspend fun applyServerOrderState(
+        id: String,
+        lifecycleState: String,
+        revision: Int,
+        serverSeq: Long,
+        collectedAtEpochMs: Long?,
+        collectedByStaffId: String?,
+        collectionOverrideReason: String?,
+    ): Int
 
     @Query("SELECT * FROM orders WHERE reference = :reference")
     suspend fun orderByReference(reference: String): OrderEntity?
 
     @Query("SELECT * FROM passage_requests WHERE reference = :reference")
     suspend fun passageRequestByReference(reference: String): PassageRequestEntity?
-
-    @Query("UPDATE orders SET serverSeq = :serverSeq WHERE id = :id")
-    suspend fun setOrderServerSeq(id: String, serverSeq: Long): Int
 
     @Query("UPDATE passage_requests SET serverSeq = :serverSeq WHERE id = :id")
     suspend fun setPassageServerSeq(id: String, serverSeq: Long): Int
@@ -184,6 +272,52 @@ interface WorkItemDao {
 
     @Query("SELECT * FROM work_items ORDER BY dueLocalDate IS NULL, dueLocalDate, dueLocalTime, serverSeq")
     fun observeAll(): Flow<List<WorkItemEntity>>
+
+    @Query("SELECT * FROM work_items WHERE sourceId = :sourceId LIMIT 1")
+    suspend fun bySourceId(sourceId: String): WorkItemEntity?
+}
+
+@Dao
+interface OnlineActionDao {
+    @Insert
+    suspend fun insert(action: OnlineActionEntity)
+
+    @Query("SELECT * FROM online_actions WHERE commandId = :commandId")
+    suspend fun byCommandId(commandId: String): OnlineActionEntity?
+
+    @Query("SELECT * FROM online_actions WHERE reuseKey = :reuseKey AND state = 'PREPARED' ORDER BY createdAtEpochMs LIMIT 1")
+    suspend fun preparedFor(reuseKey: String): OnlineActionEntity?
+
+    @Query("SELECT * FROM online_actions WHERE targetKey = :targetKey AND state = 'ACCEPTED' LIMIT 1")
+    suspend fun acceptedFor(targetKey: String): OnlineActionEntity?
+
+    @Query("UPDATE online_actions SET state = 'ACCEPTED', acceptedAtEpochMs = :atEpochMs WHERE commandId = :commandId")
+    suspend fun markAccepted(commandId: String, atEpochMs: Long): Int
+
+    @Query("DELETE FROM online_actions WHERE commandId = :commandId")
+    suspend fun delete(commandId: String): Int
+
+    @Query("SELECT * FROM online_actions ORDER BY createdAtEpochMs")
+    suspend fun all(): List<OnlineActionEntity>
+
+    /** Actions applied by the server whose result this tablet has not downloaded yet. */
+    @Query("SELECT * FROM online_actions WHERE state = 'ACCEPTED' ORDER BY acceptedAtEpochMs")
+    fun observeAccepted(): Flow<List<OnlineActionEntity>>
+}
+
+@Dao
+interface CatalogueDao {
+    @Query("SELECT * FROM catalogue_items ORDER BY active DESC, category IS NULL, category, name")
+    fun observeAll(): Flow<List<CatalogueItemEntity>>
+
+    @Query("SELECT * FROM catalogue_items WHERE id = :id")
+    suspend fun byId(id: String): CatalogueItemEntity?
+
+    @Query("SELECT * FROM catalogue_items ORDER BY name")
+    suspend fun all(): List<CatalogueItemEntity>
+
+    @Upsert
+    suspend fun upsert(item: CatalogueItemEntity)
 }
 
 @Dao

@@ -2,6 +2,7 @@ package com.maisonrguig.app.sync
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /*
  * App-owned view of the shared backend (the command_api migration in supabase/migrations). The Supabase SDK
@@ -17,6 +18,12 @@ interface RemoteApi : CommandGateway {
     suspend fun pullDirectory(): DirectoryDto
 
     suspend fun pullChanges(afterSeq: Long, limit: Int): ChangesDto
+
+    /**
+     * One order's audit history (Manager and Admin; checked by the server). Throws [RemoteProblem]
+     * without a connection.
+     */
+    suspend fun orderHistory(orderId: String, actorStaffId: String): HistoryResponseDto
 }
 
 /** A failure staff should see, with a French explanation. */
@@ -62,6 +69,7 @@ data class ChangesDto(
     val orders: List<RemoteOrderDto> = emptyList(),
     val passageRequests: List<RemotePassageDto> = emptyList(),
     val workItems: List<RemoteWorkItemDto> = emptyList(),
+    val catalogueItems: List<RemoteCatalogueItemDto> = emptyList(),
     val lastSeq: Long,
     val hasMore: Boolean,
 )
@@ -84,6 +92,9 @@ data class RemoteOrderDto(
     val revision: Int,
     val serverSeq: Long,
     val lines: List<RemoteOrderLineDto>,
+    val collectedAtEpochMs: Long? = null,
+    val collectedByStaffId: String? = null,
+    val collectionOverrideReason: String? = null,
 )
 
 @Serializable
@@ -98,6 +109,7 @@ data class RemoteOrderLineDto(
     val instructions: String? = null,
     val teamCode: String? = null,
     val assignedByStaffId: String? = null,
+    val catalogueItemId: String? = null,
 )
 
 @Serializable
@@ -114,6 +126,48 @@ data class RemoteWorkItemDto(
     val dueLocalTime: String? = null,
     val status: String,
     val serverSeq: Long,
+    /** The order line or passage request ID. */
+    val sourceId: String? = null,
+    val completedAtEpochMs: Long? = null,
+    val completedByStaffId: String? = null,
+)
+
+@Serializable
+data class RemoteCatalogueItemDto(
+    val itemId: String,
+    val name: String,
+    val category: String? = null,
+    val unit: String,
+    val suggestedUnitPriceCentimes: Long,
+    val defaultTeamCode: String? = null,
+    val active: Boolean,
+    val revision: Int,
+    val serverSeq: Long,
+)
+
+/** public.order_history: status "ok" with events, or "rejected" with a code and a French message. */
+@Serializable
+data class HistoryResponseDto(
+    val status: String,
+    val code: String? = null,
+    val message: String? = null,
+    val events: List<HistoryEventDto> = emptyList(),
+)
+
+@Serializable
+data class HistoryEventDto(
+    val eventId: String,
+    val eventType: String,
+    val entityType: String,
+    val actorStaffId: String,
+    val actorName: String,
+    val actorRoles: List<String> = emptyList(),
+    /** tablet_reported: the person was named by the authenticated tablet, not verified by the server. */
+    val actorAttribution: String,
+    val tabletCode: String,
+    val localActionAtEpochMs: Long,
+    val serverReceivedAtEpochMs: Long,
+    val details: JsonObject = JsonObject(emptyMap()),
 )
 
 @Serializable

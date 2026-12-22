@@ -3,7 +3,9 @@ package com.maisonrguig.app.sync
 import androidx.room.withTransaction
 import com.maisonrguig.app.data.LocalRecordStore
 import com.maisonrguig.app.data.local.AppDatabase
+import com.maisonrguig.app.data.local.CatalogueItemEntity
 import com.maisonrguig.app.data.local.OrderEntity
+import com.maisonrguig.app.data.local.OrderLifecycle
 import com.maisonrguig.app.data.local.OrderLineEntity
 import com.maisonrguig.app.data.local.PassageRequestEntity
 import com.maisonrguig.app.data.local.RecordOrigin
@@ -20,6 +22,34 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Clock
 import java.util.Locale
+
+/** Outcome of a command sent at once (catalogue edit, work completion, collection). */
+sealed interface OnlineResult {
+    /** Applied by the server (now or on an earlier attempt), and the new state is on this tablet. */
+    data object Done : OnlineResult
+
+    /**
+     * Applied by the server, but this tablet has not downloaded the new state yet (the download
+     * after it failed). The action is kept as accepted: screens show it as recorded on the server
+     * and do not offer it again; the next successful sync updates the tablet. Never resend it.
+     */
+    data class AcceptedRefreshPending(val message: String) : OnlineResult
+
+    /** The server refused it; nothing changed. [message] is in French. */
+    data class Refused(val code: String, val message: String) : OnlineResult
+
+    /** Not sent or no answer: nothing is known to have changed. Retrying the same command is safe. */
+    data class NeedsConnection(val message: String) : OnlineResult
+}
+
+/** An order's audit history, or why it could not be shown. */
+sealed interface HistoryResult {
+    data class Events(val events: List<HistoryEventDto>) : HistoryResult
+
+    data class Refused(val message: String) : HistoryResult
+
+    data class NeedsConnection(val message: String) : HistoryResult
+}
 
 /** What one sync pass did. [problem] is the French explanation when it stopped early. */
 data class SyncOutcome(
@@ -52,6 +82,8 @@ class SyncEngine(
     private val directory = database.directoryDao()
     private val syncState = database.syncStateDao()
     private val workItems = database.workItemDao()
+    private val catalogue = database.catalogueDao()
+    private val onlineActions = database.onlineActionDao()
 
     val isConfigured: Boolean get() = api != null
 
@@ -137,6 +169,79 @@ class SyncEngine(
         }
     }
 
+    /**
+     * Sends one command now, outside the outbox: used for actions that need a connection (PROJECT_PLAN.md
+     * §6 "Offline boundary"). The caller keeps the same command until it gets a definite answer, so
+     * a retry after a lost response is a server replay, never a second change.
+     */
+    /**
+     * Sends one online-only command now (not through the outbox). If the server accepts it, the
+     * tablet downloads the result before answering [OnlineResult.Done]; if that download fails or
+     * does not yet show the change, the answer is [OnlineResult.AcceptedRefreshPending] and the
+     * action stays recorded as accepted until a later sync brings the change.
+     */
+    suspend fun sendNow(command: OutgoingCommand): OnlineResult =
+        mutex.withLock {
+            val remote = api ?: return@withLock OnlineResult.NeedsConnection(NOT_CONFIGURED)
+            if (records.deviceSettings()?.serverTabletId == null) return@withLock OnlineResult.NeedsConnection(NOT_ENROLLED)
+            val result =
+                try {
+                    if (!remote.hasSession()) return@withLock OnlineResult.NeedsConnection(SupabaseRemoteApi.NOT_SIGNED_IN)
+                    remote.submit(command)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (problem: RemoteProblem) {
+                    return@withLock OnlineResult.NeedsConnection(problem.message ?: CONNECTION_NEEDED)
+                }
+            when (result) {
+                is SubmitResult.Accepted -> {
+                    onlineActions.markAccepted(command.commandId, clock.millis())
+                    val refreshProblem =
+                        try {
+                            download(remote, syncState.get()?.lastPulledSeq ?: 0)
+                            null
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (problem: RemoteProblem) {
+                            problem.message ?: CONNECTION_NEEDED
+                        } catch (unexpected: Exception) {
+                            "Erreur de téléchargement (${unexpected.javaClass.simpleName})."
+                        }
+                    // download() settles the action once this tablet shows the change.
+                    if (onlineActions.byCommandId(command.commandId) == null) {
+                        OnlineResult.Done
+                    } else {
+                        OnlineResult.AcceptedRefreshPending(refreshProblem ?: CONNECTION_NEEDED)
+                    }
+                }
+                is SubmitResult.Rejected -> {
+                    onlineActions.delete(command.commandId)
+                    OnlineResult.Refused(result.code, result.message)
+                }
+                is SubmitResult.RetryLater -> OnlineResult.NeedsConnection(result.reason)
+            }
+        }
+
+    /** Reads one order's history from the server (it is not stored on the tablet). */
+    suspend fun orderHistory(orderId: String, actorStaffId: String): HistoryResult {
+        val remote = api ?: return HistoryResult.NeedsConnection(NOT_CONFIGURED)
+        return try {
+            if (!remote.hasSession()) return HistoryResult.NeedsConnection(SupabaseRemoteApi.NOT_SIGNED_IN)
+            val response = remote.orderHistory(orderId, actorStaffId)
+            if (response.status == "ok") {
+                HistoryResult.Events(response.events)
+            } else {
+                HistoryResult.Refused(response.message ?: "Historique refusé par le serveur.")
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (problem: RemoteProblem) {
+            HistoryResult.NeedsConnection(problem.message ?: CONNECTION_NEEDED)
+        } catch (unexpected: Exception) {
+            HistoryResult.NeedsConnection("Historique indisponible : ${unexpected.javaClass.simpleName}.")
+        }
+    }
+
     private suspend fun saveDirectory(fetched: DirectoryDto) {
         val localCode = records.deviceSettings()?.tabletCode
         if (localCode != null && localCode != fetched.tablet.code) {
@@ -170,14 +275,29 @@ class SyncEngine(
             val changes = remote.pullChanges(cursor, DOWNLOAD_BATCH)
             database.withTransaction {
                 for (order in changes.orders) {
-                    if (records.order(order.orderId) == null) {
+                    val known = records.order(order.orderId)
+                    if (known == null) {
                         records.insertOrder(order.toEntity())
                         records.insertOrderLines(order.lines.map { it.toEntity(order.orderId) })
                         advanceCounterPast(order.reference, localCode, ReferenceKind.ORDER)
                         received++
-                    } else {
-                        records.setOrderServerSeq(order.orderId, order.serverSeq)
+                    } else if ((known.serverSeq ?: Long.MIN_VALUE) < order.serverSeq) {
+                        // A newer server state of a known order (for example collected): its lines and
+                        // agreed prices never change here, only its lifecycle.
+                        records.applyServerOrderState(
+                            id = order.orderId,
+                            lifecycleState = order.lifecycleState.uppercase(Locale.ROOT),
+                            revision = order.revision,
+                            serverSeq = order.serverSeq,
+                            collectedAtEpochMs = order.collectedAtEpochMs,
+                            collectedByStaffId = order.collectedByStaffId,
+                            collectionOverrideReason = order.collectionOverrideReason,
+                        )
                     }
+                }
+                for (item in changes.catalogueItems) {
+                    val known = catalogue.byId(item.itemId)
+                    if (known == null || known.serverSeq < item.serverSeq) catalogue.upsert(item.toEntity())
                 }
                 for (request in changes.passageRequests) {
                     if (records.passageRequest(request.requestId) == null) {
@@ -196,8 +316,9 @@ class SyncEngine(
                         if (known == null) received++
                     }
                 }
+                settleOnlineActions()
                 // Saved with the records, so a crash cannot skip or repeat a batch: every kind of
-                // record in this batch (orders, passage requests, work items) is stored first.
+                // record in this batch (orders, passage requests, work items, catalogue) is stored first.
                 val state = syncState.get() ?: SyncStateEntity()
                 syncState.put(state.copy(lastPulledSeq = maxOf(state.lastPulledSeq, changes.lastSeq)))
             }
@@ -205,6 +326,26 @@ class SyncEngine(
             cursor = changes.lastSeq
         }
         return received
+    }
+
+    /**
+     * Must run inside the download transaction. Forgets online actions whose result this tablet now
+     * shows: accepted ones are done, and unanswered ones are no longer needed (the order is
+     * collected, the work done, or the article already at or past that edit).
+     */
+    private suspend fun settleOnlineActions() {
+        for (action in onlineActions.all()) {
+            val shown =
+                when (action.commandType) {
+                    CommandTypes.COLLECT_ORDER ->
+                        records.order(action.targetId)?.let { it.lifecycleState != OrderLifecycle.CONFIRMEE } == true
+                    CommandTypes.COMPLETE_WORK -> workItems.bySourceId(action.targetId)?.status == WorkStatus.SERVER_DONE
+                    CommandTypes.UPSERT_CATALOGUE_ITEM ->
+                        (catalogue.byId(action.targetId)?.revision ?: 0) >= (action.minRevision ?: Int.MAX_VALUE)
+                    else -> false
+                }
+            if (shown) onlineActions.delete(action.commandId)
+        }
     }
 
     /** Must run inside the download transaction. */
@@ -218,6 +359,7 @@ class SyncEngine(
     companion object {
         const val NOT_CONFIGURED = "Serveur non configuré dans cette version : les enregistrements restent sur cette tablette."
         const val NOT_ENROLLED = "Tablette non connectée au serveur."
+        const val CONNECTION_NEEDED = "Connexion au serveur nécessaire pour cette action."
         private const val UPLOAD_BATCH = 50
         private const val DOWNLOAD_BATCH = 200
     }
@@ -241,6 +383,9 @@ private fun RemoteOrderDto.toEntity() =
         takenByStaffId = takenByStaffId,
         origin = RecordOrigin.REMOTE,
         serverSeq = serverSeq,
+        collectedAtEpochMs = collectedAtEpochMs,
+        collectedByStaffId = collectedByStaffId,
+        collectionOverrideReason = collectionOverrideReason,
     )
 
 private fun RemoteOrderLineDto.toEntity(orderId: String) =
@@ -256,6 +401,7 @@ private fun RemoteOrderLineDto.toEntity(orderId: String) =
         instructions = instructions,
         teamCode = teamCode,
         assignedByStaffId = assignedByStaffId,
+        catalogueItemId = catalogueItemId,
     )
 
 private fun RemoteWorkItemDto.toEntity() =
@@ -271,6 +417,22 @@ private fun RemoteWorkItemDto.toEntity() =
         dueLocalDate = dueLocalDate,
         dueLocalTime = dueLocalTime,
         status = status,
+        serverSeq = serverSeq,
+        sourceId = sourceId,
+        completedAtEpochMs = completedAtEpochMs,
+        completedByStaffId = completedByStaffId,
+    )
+
+private fun RemoteCatalogueItemDto.toEntity() =
+    CatalogueItemEntity(
+        id = itemId,
+        name = name,
+        category = category,
+        unit = unit,
+        suggestedUnitPriceCentimes = suggestedUnitPriceCentimes,
+        defaultTeamCode = defaultTeamCode,
+        active = active,
+        revision = revision,
         serverSeq = serverSeq,
     )
 

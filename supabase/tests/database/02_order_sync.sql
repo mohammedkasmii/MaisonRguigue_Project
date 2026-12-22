@@ -73,7 +73,10 @@ select is(
   'pulling again from lastSeq returns nothing new'
 );
 select is(
-  jsonb_array_length(public.pull_changes(0, 1) -> 'orders') + jsonb_array_length(public.pull_changes(0, 1) -> 'workItems'),
+  -- Every kind of change counts toward the limit (the seeded catalogue comes first on a counter tablet).
+  (select jsonb_array_length(c -> 'orders') + jsonb_array_length(c -> 'passageRequests')
+          + jsonb_array_length(c -> 'workItems') + jsonb_array_length(c -> 'catalogueItems')
+     from public.pull_changes(0, 1) as c),
   1,
   'p_limit bounds the number of changes returned'
 );

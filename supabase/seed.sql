@@ -1,4 +1,4 @@
--- Local development fixtures only: fictional teams and staff. `supabase start` and `supabase db reset`
+-- Local development fixtures only: fictional teams, staff, and catalogue. `supabase start` and `supabase db reset`
 -- load this file into the LOCAL stack; it is never applied to a hosted project.
 --
 -- Development PINs (fictional, local only): each person's PIN is shown in the comment on their row.
@@ -40,3 +40,17 @@ select public.admin_upsert_staff(
   '10000000-0000-4000-8000-000000000006', 'Ancien Exemple (désactivé)', false, array['caissier'], array[]::text[],
   'pbkdf2-sha256$100000$Cw8zU9kbsl6zuAltzBbPFg==$Q+dEj0T0mv3ZoMUQC+lNDxC2TU2TS+LBOuKdDoIcYS4='
 );
+
+-- Fictional catalogue for the owner demo. Names are generic and prices invented (MAD, in centimes):
+-- they are suggestions only, edited per order. The water bottle needs no production team.
+insert into app.catalogue_items (id, name, category, unit, suggested_unit_price_centimes, default_team_id) values
+  ('20000000-0000-4000-8000-000000000001', 'Gâteau d''anniversaire 8 parts', 'Pâtisserie', 'pièce', 25000, (select id from app.teams where code = 'PAT')),
+  ('20000000-0000-4000-8000-000000000002', 'Tarte aux fraises', 'Pâtisserie', 'pièce', 12000, (select id from app.teams where code = 'PAT')),
+  ('20000000-0000-4000-8000-000000000003', 'Mille-feuille', 'Pâtisserie', 'pièce', 1500, (select id from app.teams where code = 'PAT')),
+  ('20000000-0000-4000-8000-000000000004', 'Cornes de gazelle', 'Pâtisserie marocaine', 'kg', 18000, (select id from app.teams where code = 'PAT')),
+  ('20000000-0000-4000-8000-000000000005', 'Croissant', 'Viennoiserie', 'pièce', 300, (select id from app.teams where code = 'VIE')),
+  ('20000000-0000-4000-8000-000000000006', 'Pain au chocolat', 'Viennoiserie', 'pièce', 350, (select id from app.teams where code = 'VIE')),
+  ('20000000-0000-4000-8000-000000000007', 'Mini-croissants', 'Viennoiserie', 'pièce', 250, (select id from app.teams where code = 'VIE')),
+  ('20000000-0000-4000-8000-000000000008', 'Msemen', 'Boulangerie', 'pièce', 200, (select id from app.teams where code = 'BOU')),
+  ('20000000-0000-4000-8000-000000000009', 'Pain de campagne', 'Boulangerie', 'pièce', 600, (select id from app.teams where code = 'BOU')),
+  ('20000000-0000-4000-8000-000000000010', 'Bouteille d''eau 50 cl', 'Boissons', 'pièce', 500, null);

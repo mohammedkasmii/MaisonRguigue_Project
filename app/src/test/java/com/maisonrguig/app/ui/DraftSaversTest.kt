@@ -32,7 +32,7 @@ class DraftSaversTest {
                 description = "Description fictive",
                 lines =
                     listOf(
-                        OrderLineDraft("Gâteau (fictif)", "1", "pièce", "250,00", "Joyeux anniversaire", "PAT"),
+                        OrderLineDraft("Gâteau (fictif)", "1", "pièce", "250,00", "Joyeux anniversaire", "PAT", "20000000-0000-4000-8000-000000000001"),
                         OrderLineDraft("Sablés (fictif)", "1,5", "kg", "120,50", "Sans noix", "VIE"),
                         OrderLineDraft("Partiel", "", "pièce", "", "", ""),
                     ),

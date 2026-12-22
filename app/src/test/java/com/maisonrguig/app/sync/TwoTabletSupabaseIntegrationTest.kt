@@ -4,20 +4,30 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.maisonrguig.app.data.LocalRecordStore
+import com.maisonrguig.app.data.ManagerActions
 import com.maisonrguig.app.data.StaffSession
 import com.maisonrguig.app.data.TestFixtures
 import com.maisonrguig.app.data.UnlockResult
 import com.maisonrguig.app.data.local.AppDatabase
+import com.maisonrguig.app.data.local.OrderLifecycle
+import com.maisonrguig.app.data.local.WorkStatus
+import com.maisonrguig.app.domain.ValidCatalogueItem
+import com.maisonrguig.app.domain.ValidOrder
+import com.maisonrguig.app.domain.ValidOrderLine
 import io.github.jan.supabase.auth.MemorySessionManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
 
 /**
  * The milestone proof against a REAL local Supabase stack (Auth + REST + the SQL functions):
@@ -57,13 +67,16 @@ class TwoTabletSupabaseIntegrationTest {
     private class Switchable(private val real: RemoteApi) : RemoteApi by real {
         var offline = false
 
+        /** Commands still reach the server, but downloads fail (connection lost right after a send). */
+        var failPulls = false
+
         override suspend fun submit(command: OutgoingCommand): SubmitResult =
             if (offline) SubmitResult.RetryLater(OFFLINE) else real.submit(command)
 
         override suspend fun pullDirectory(): DirectoryDto = if (offline) throw RemoteProblem(OFFLINE) else real.pullDirectory()
 
         override suspend fun pullChanges(afterSeq: Long, limit: Int): ChangesDto =
-            if (offline) throw RemoteProblem(OFFLINE) else real.pullChanges(afterSeq, limit)
+            if (offline || failPulls) throw RemoteProblem(OFFLINE) else real.pullChanges(afterSeq, limit)
     }
 
     private class Tablet(val db: AppDatabase, val api: RemoteApi) {
@@ -174,7 +187,92 @@ class TwoTabletSupabaseIntegrationTest {
             assertTrue(listed.problem!!.isNotBlank())
         }
 
+    @Test
+    fun managerCatalogueWorkCompletionCollectionAndHistory() =
+        runBlocking {
+            val api = Switchable(realApi())
+            val a = open(FILE_A, api)
+            val (email, password) = credentials(tabletA)
+            a.engine.enroll(email, password)
+            val actions = ManagerActions(a.db, a.store, a.engine)
+
+            // The fictional manager from supabase/seed.sql, development PIN 222222.
+            val unlocked = StaffSession(a.db.directoryDao()).unlock(MANAGER_ID, "222222")
+            assertTrue("manager PIN accepted", unlocked is UnlockResult.Unlocked)
+
+            // The seeded catalogue is downloaded for offline order entry.
+            val croissant = a.db.catalogueDao().byId(SEED_CROISSANT)
+            assertEquals("Croissant", croissant?.name)
+            assertEquals(300L, croissant?.suggestedUnitPriceCentimes)
+
+            val name = "Article IT ${UUID.randomUUID().toString().take(8)}"
+            val item = ValidCatalogueItem(name, "Essai", "pièce", 4_500, "PAT", active = true)
+            assertEquals(OnlineResult.Done, actions.saveCatalogueItem(null, item, MANAGER_ID))
+            val created = a.db.catalogueDao().all().single { it.name == name }
+            assertEquals(1, created.revision)
+
+            // One catalogue article at an agreed price below the suggestion, one manual article without production.
+            val order =
+                ValidOrder(
+                    customerName = "Client Démo IT",
+                    customerPhone = "0611223344",
+                    pickupDate = LocalDate.of(2026, 12, 24),
+                    pickupTime = LocalTime.of(10, 0),
+                    description = null,
+                    lines =
+                        listOf(
+                            ValidOrderLine("Croissant", 12_000, "pièce", 250, 3_000, null, "VIE", catalogueItemId = SEED_CROISSANT),
+                            ValidOrderLine("Boîte cadeau (fictif)", 1_000, "pièce", 1_000, 1_000, null, null),
+                        ),
+                )
+            val saved = a.store.createOrder(order, MANAGER_ID)
+            assertTrue(a.engine.syncOnce().completed)
+
+            val early = actions.collect(saved.id, null, MANAGER_ID)
+            assertEquals("WORK_NOT_COMPLETE", (early as OnlineResult.Refused).code)
+
+            val lines = a.db.localRecordDao().orderLines(saved.id)
+            // The server accepts the work completion, but the download right after it fails.
+            api.failPulls = true
+            val accepted = actions.completeWork(WorkSourceTypes.ORDER_ITEM, lines[0].id, MANAGER_ID)
+            assertTrue("accepted, tablet not updated: $accepted", accepted is OnlineResult.AcceptedRefreshPending)
+            val waiting = a.store.observeOrderDetail(saved.id).first()!!.lines[0]
+            assertEquals("a_faire", waiting.workStatus)
+            assertTrue(waiting.completionPendingRefresh)
+            // A second tap is not sent.
+            assertTrue(actions.completeWork(WorkSourceTypes.ORDER_ITEM, lines[0].id, MANAGER_ID) is OnlineResult.AcceptedRefreshPending)
+            api.failPulls = false
+            assertTrue(a.engine.syncOnce().completed)
+            val done = a.store.observeOrderDetail(saved.id).first()!!.lines[0]
+            assertEquals(WorkStatus.SERVER_DONE, done.workStatus)
+            assertFalse(done.completionPendingRefresh)
+            assertTrue(a.db.onlineActionDao().all().isEmpty())
+
+            assertEquals(OnlineResult.Done, actions.collect(saved.id, null, MANAGER_ID))
+            val detail = a.store.observeOrderDetail(saved.id).first()!!
+            assertEquals(OrderLifecycle.RECUPEREE, detail.order.lifecycleState)
+            assertEquals(MANAGER_ID, detail.order.collectedByStaffId)
+
+            // A later catalogue price change never touches the order.
+            assertEquals(OnlineResult.Done, actions.saveCatalogueItem(created, item.copy(suggestedUnitPriceCentimes = 9_900), MANAGER_ID))
+            val b = open(FILE_B, realApi())
+            val (emailB, passwordB) = credentials(tabletB)
+            b.engine.enroll(emailB, passwordB)
+            assertEquals(listOf(250L, 1_000L), b.db.localRecordDao().orderLines(saved.id).map { it.unitPriceCentimes })
+            assertEquals(9_900L, b.db.catalogueDao().byId(created.id)!!.suggestedUnitPriceCentimes)
+
+            val history = a.engine.orderHistory(saved.id, MANAGER_ID) as HistoryResult.Events
+            assertEquals(
+                listOf("order_created", "order_item_assigned", "work_completed", "order_collected"),
+                history.events.map { it.eventType },
+            )
+            assertTrue(history.events.all { it.actorAttribution == "tablet_reported" && it.actorStaffId == MANAGER_ID })
+            assertTrue(a.engine.orderHistory(saved.id, TestFixtures.ACTOR_ID) is HistoryResult.Refused)
+        }
+
     private companion object {
+        const val MANAGER_ID = "10000000-0000-4000-8000-000000000002"
+        const val SEED_CROISSANT = "20000000-0000-4000-8000-000000000005"
         const val FILE_A = "it-tablet-a.db"
         const val FILE_B = "it-tablet-b.db"
         const val FILE_P = "it-tablet-p.db"
