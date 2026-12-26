@@ -178,7 +178,8 @@ if WITH_FILES:
     back()
     tap("Sauvegarde")
     tap("Choisir une sauvegarde")
-    tap("MaisonRguig_", exact=False)
+    # The last match is the file name; the first is its preview button.
+    tap("MaisonRguig_", exact=False, last=True)
     see("Remplacer toutes les données")
     tap("Remplacer")
     see("Données restaurées : 1 commande(s)")
