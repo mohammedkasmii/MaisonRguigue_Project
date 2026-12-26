@@ -32,7 +32,21 @@ jobs:
       - name: Compile debug app and run unit tests
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
+          ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --stacktrace
+
+      - name: Check the app cannot use the network or write logs
+        run: |
+          aapt="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          apk="$(ls app/build/outputs/apk/release/*.apk)"
+          "$aapt" dump permissions "$apk" | tee permissions.txt
+          if grep -qE 'INTERNET|ACCESS_NETWORK_STATE' permissions.txt; then
+            echo "::error::The release app must not have network permissions."
+            exit 1
+          fi
+          if grep -rnE '\b(Log\.[vdiwe]|println|printStackTrace)\b *\(' app/src/main; then
+            echo "::error::The app must not write logs: they could contain customer data."
+            exit 1
+          fi
 
       - name: Check Room schemas are committed
         run: |
@@ -58,5 +72,6 @@ jobs:
           name: review-samples
           path: |
             app/build/samples/
+            app/build/screenshots/
             app/build/reports/tests/
           if-no-files-found: ignore
