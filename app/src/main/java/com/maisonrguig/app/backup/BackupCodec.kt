@@ -30,6 +30,18 @@ data class BackupManifest(
 
 data class BackupContent(val manifest: BackupManifest, val data: DataSnapshot)
 
+/** Reads everything, or returns null as soon as there is more than [limit] bytes. */
+fun InputStream.readAtMost(limit: Int): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+        val read = read(buffer)
+        if (read < 0) return out.toByteArray()
+        if (out.size() + read > limit) return null
+        out.write(buffer, 0, read)
+    }
+}
+
 /**
  * A backup is a zip with manifest.json and donnees.json. It holds records, not a copy of the
  * database file, so a later version of the app can still read it.
@@ -40,7 +52,9 @@ object BackupCodec {
     private const val APPLICATION = "maison-rguig-commandes"
     private const val MANIFEST = "manifest.json"
     private const val DATA = "donnees.json"
-    private const val MAX_BYTES = 256L * 1024 * 1024
+    // Decades of orders fit in this; the tablet's memory must never be filled by a crafted file.
+    const val MAX_DATA_BYTES = 48 * 1024 * 1024
+    private const val MAX_MANIFEST_BYTES = 16 * 1024
 
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
@@ -83,7 +97,10 @@ object BackupCodec {
             val body = parts[DATA] ?: throw UserMessageException(DAMAGED)
             if (sha256(body) != manifest.sha256) throw UserMessageException(DAMAGED)
             val data = json.decodeFromString(DataSnapshot.serializer(), body.toString(Charsets.UTF_8))
-            if (!data.isConsistent()) throw UserMessageException(DAMAGED)
+            val counted =
+                manifest.clients == data.clients.size && manifest.cafes == data.cafes.size &&
+                    manifest.orders == data.orders.size && manifest.lastOrderNumber == (data.sequences["commandes"] ?: 0)
+            if (!counted || !data.isConsistent()) throw UserMessageException(DAMAGED)
             return BackupContent(manifest, data)
         } catch (_: SerializationException) {
             // The original message can quote customer data, so it is dropped.
@@ -98,24 +115,20 @@ object BackupCodec {
             buildMap {
                 ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
                     generateSequence { zip.nextEntry }.forEach { entry ->
-                        if (entry.name == MANIFEST || entry.name == DATA) put(entry.name, zip.readLimited())
+                        val limit =
+                            when (entry.name) {
+                                MANIFEST -> MAX_MANIFEST_BYTES
+                                DATA -> MAX_DATA_BYTES
+                                else -> throw UserMessageException(NOT_A_BACKUP)
+                            }
+                        if (entry.name in this) throw UserMessageException(DAMAGED)
+                        put(entry.name, zip.readAtMost(limit) ?: throw UserMessageException(DAMAGED))
                     }
                 }
             }
         } catch (_: IOException) {
             throw UserMessageException(DAMAGED)
         }
-
-    private fun InputStream.readLimited(): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            val read = read(buffer)
-            if (read < 0) return out.toByteArray()
-            out.write(buffer, 0, read)
-            if (out.size() > MAX_BYTES) throw UserMessageException(DAMAGED)
-        }
-    }
 
     fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
