@@ -24,8 +24,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class BackupTest {
@@ -126,7 +129,29 @@ class BackupTest {
             data.copy(orders = data.orders.map { it.copy(dateRecuperation = "hier") }),
             data.copy(orders = data.orders.map { it.copy(prixCentimes = -1) }),
             data.copy(orders = data.orders.map { it.copy(cleHabituelle = null) }),
+            data.copy(sequences = data.sequences + ("commandes" to 1L)),
+            data.copy(sequences = data.sequences + ("commandes" to Long.MAX_VALUE)),
+            data.copy(sequences = data.sequences + ("autre" to 1L)),
         ).forEach { broken -> assertRefused(BackupCodec.DAMAGED) { tablet.backups.read(file(broken)) } }
+    }
+
+    @Test
+    fun oversizedOrUnexpectedEntriesAreRefusedWhileReading() {
+        fun zip(vararg entries: Pair<String, ByteArray>): ByteArray {
+            val out = ByteArrayOutputStream()
+            ZipOutputStream(out).use { zip ->
+                entries.forEach { (name, bytes) ->
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(bytes)
+                }
+            }
+            return out.toByteArray()
+        }
+        fun refusal(file: ByteArray) = runCatching { BackupCodec.decode(file) }.exceptionOrNull()?.message
+        assertEquals(BackupCodec.DAMAGED, refusal(zip("manifest.json" to ByteArray(20_000))))
+        assertNull(ByteArray(11).inputStream().readAtMost(10))
+        assertEquals(10, ByteArray(10).inputStream().readAtMost(10)!!.size)
+        assertEquals(BackupCodec.NOT_A_BACKUP, refusal(zip("autre.bin" to ByteArray(10))))
     }
 
     @Test

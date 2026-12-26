@@ -3,6 +3,9 @@ package com.maisonrguig.app.orders
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
 
+/** Far above any real order number; a counter beyond it is not from this app. */
+internal const val MAX_NUMBER = 1_000_000_000L
+
 /** Everything the tablet knows. This is what a backup contains. */
 @Serializable
 data class DataSnapshot(
@@ -25,8 +28,16 @@ data class DataSnapshot(
             usualKeys.toSet().size == usualKeys.size &&
             submissions.toSet().size == submissions.size &&
             cafes.all { it.prixHabituelCentimes >= 0 } &&
-            orders.all { it.isConsistent(clientIds, cafeIds) }
+            orders.all { it.isConsistent(clientIds, cafeIds) } &&
+            sequences.keys.all { it in setOf("clients", "cafes", "commandes") } &&
+            sequenceCovers("clients", clientIds) &&
+            sequenceCovers("cafes", cafeIds) &&
+            sequenceCovers("commandes", orders.map { it.id })
     }
+
+    /** A wrong counter would give a number twice, or leave no numbers at all. */
+    private fun sequenceCovers(table: String, ids: Collection<Long>): Boolean =
+        (sequences[table] ?: 0) in (ids.maxOrNull() ?: 0)..MAX_NUMBER
 
     private fun Order.isConsistent(clientIds: Set<Long>, cafeIds: Set<Long>): Boolean {
         val date = runCatching { LocalDate.parse(dateRecuperation) }.getOrNull() ?: return false
