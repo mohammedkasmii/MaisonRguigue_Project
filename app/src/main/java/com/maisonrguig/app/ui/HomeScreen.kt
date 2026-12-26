@@ -71,6 +71,9 @@ fun HomeScreen(viewModel: AppViewModel) {
             }
         }
 
+        // Cards appearing one by one would move the tiles under the finger of someone already tapping.
+        if (listOf(day, overdue, revision).any { !it.ready && !it.failed }) return@Column
+
         val late = overdue.value ?: 0
         if (late > 0) {
             AppCard(color = Colors.LateBackground, onClick = { viewModel.go(Route.Overdue) }) {

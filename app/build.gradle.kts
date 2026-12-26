@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -66,6 +68,7 @@ android {
                 // Print each test result so CI logs show what ran.
                 it.testLogging {
                     events("passed", "skipped", "failed")
+                    exceptionFormat = TestExceptionFormat.FULL
                 }
             }
         }
