@@ -75,3 +75,69 @@ jobs:
             app/build/screenshots/
             app/build/reports/tests/
           if-no-files-found: ignore
+
+      # Unsigned on purpose: only the owner's private key can produce the client's APK.
+      - name: Upload unsigned release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+
+  release-on-emulator:
+    name: Release APK on an Android ${{ matrix.api }} tablet
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported version, then a recent one with the file picker and backup steps.
+          - api: 26
+            options: --no-files
+          - api: 35
+            options: ''
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Download unsigned release APK
+        uses: actions/download-artifact@v8
+        with:
+          name: release-unsigned
+
+      - name: Sign with a throwaway key
+        run: |
+          keytool -genkeypair -keystore throwaway.p12 -storetype PKCS12 -storepass throwaway -alias test \
+            -keyalg RSA -keysize 2048 -validity 2 -dname "CN=CI throwaway"
+          "$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)" sign \
+            --ks throwaway.p12 --ks-pass pass:throwaway --out app-ci.apk app-release-unsigned.apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Use the app on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          enable-hw-keyboard: true
+          script: |
+            adb shell wm size 1280x800
+            adb shell wm density 160
+            adb shell settings put secure show_ime_with_hard_keyboard 0
+            python3 .github/scripts/release_check.py app-ci.apk ${{ matrix.options }}
+
+      - name: Upload the screen of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator-failure-${{ matrix.api }}
+          path: failure.png
+          if-no-files-found: ignore

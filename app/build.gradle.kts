@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,6 +7,13 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.room)
 }
+
+// The private signing key stays outside the repository. This setting points to a properties file with
+// storeFile, storePassword, keyAlias and keyPassword (see README). Without it the release APK is
+// left unsigned: it is never signed with a test key.
+val signingSettings =
+    providers.gradleProperty("maisonrguig.signing").orElse(providers.environmentVariable("MAISONRGUIG_SIGNING")).orNull
+        ?.let { path -> Properties().apply { file(path).inputStream().use(::load) } }
 
 android {
     namespace = "com.maisonrguig.app"
@@ -25,6 +34,17 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        if (signingSettings != null) {
+            create("release") {
+                storeFile = file(signingSettings.getProperty("storeFile"))
+                storePassword = signingSettings.getProperty("storePassword")
+                keyAlias = signingSettings.getProperty("keyAlias")
+                keyPassword = signingSettings.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // Installs beside the client's app, so a test build can never replace it or its data.
@@ -32,6 +52,7 @@ android {
         }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
