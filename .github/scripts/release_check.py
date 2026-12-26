@@ -68,8 +68,9 @@ def see(text, exact=False, seconds=25, scroll=False, last=False):
         if node is not None:
             return node
         if scroll:
+            # Upper half only: the keyboard may cover the rest.
             xs = [center(n) for n in nodes()[:1]][0]
-            adb("shell", "input", "swipe", str(xs[0]), str(int(xs[1] * 1.4)), str(xs[0]), str(int(xs[1] * 0.7)), "300")
+            adb("shell", "input", "swipe", str(xs[0]), str(int(xs[1] * 0.9)), str(xs[0]), str(int(xs[1] * 0.4)), "300")
         time.sleep(0.7)
     fail(f"« {text} » is not on screen")
 
