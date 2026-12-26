@@ -1,6 +1,8 @@
 package com.maisonrguig.app.ui
 
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasAnyAncestor
@@ -30,7 +32,13 @@ class AppRobot(private val rule: AppRule) {
     val repository get() = services.repository
 
     private fun first(matcher: SemanticsMatcher): SemanticsNodeInteraction {
-        rule.waitUntil("$matcher is shown", 10_000) { rule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            rule.waitUntil(10_000) { rule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            val shown = rule.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes()
+            val texts = shown.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+            throw AssertionError("Not shown: ${matcher.description}\nOn screen: ${texts.joinToString(" | ")}", e)
+        }
         return rule.onAllNodes(matcher).onFirst()
     }
 
