@@ -149,7 +149,8 @@ class BackupTest {
         }
         fun refusal(file: ByteArray) = runCatching { BackupCodec.decode(file) }.exceptionOrNull()?.message
         assertEquals(BackupCodec.DAMAGED, refusal(zip("manifest.json" to ByteArray(20_000))))
-        assertEquals(BackupCodec.DAMAGED, refusal(zip("donnees.json" to ByteArray(49 * 1024 * 1024))))
+        assertNull(ByteArray(11).inputStream().readAtMost(10))
+        assertEquals(10, ByteArray(10).inputStream().readAtMost(10)!!.size)
         assertEquals(BackupCodec.NOT_A_BACKUP, refusal(zip("autre.bin" to ByteArray(10))))
     }
 

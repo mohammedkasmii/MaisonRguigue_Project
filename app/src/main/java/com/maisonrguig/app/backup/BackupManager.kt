@@ -97,6 +97,8 @@ class BackupManager(
                     val bytes = create()
                     val stored = target.write(automaticName(LocalDateTime.now(clock())), bytes)
                     if (!stored.contentEquals(bytes)) throw UserMessageException("La sauvegarde relue est différente de l’original.")
+                    // It only counts, and older ones are only removed, when it can really be restored.
+                    BackupCodec.decode(stored)
                     store.update { it.copy(lastSuccessAt = now, lastRevision = revision, problem = null) }
                     // Old files are only removed after a good new one exists.
                     runCatching { obsolete(target.names()).forEach(target::delete) }
@@ -119,8 +121,9 @@ class BackupManager(
             withContext(Dispatchers.IO) {
                 if (repository.hasData()) {
                     val partial = File(safetyFile.path + ".tmp")
-                    partial.writeBytes(create())
-                    BackupCodec.decode(partial.readBytes())
+                    val current = create()
+                    partial.writeBytes(current)
+                    if (!partial.readBytes().contentEquals(current)) throw UserMessageException("Impossible de garder une copie des données actuelles.")
                     if (!partial.renameTo(safetyFile)) throw UserMessageException("Impossible de garder une copie des données actuelles.")
                 }
                 repository.replaceAll(content.data)

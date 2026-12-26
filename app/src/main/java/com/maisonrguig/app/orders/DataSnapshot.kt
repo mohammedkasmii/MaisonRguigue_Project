@@ -3,7 +3,8 @@ package com.maisonrguig.app.orders
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
 
-private const val MAX_NUMBER = 1_000_000_000L
+/** Far above any real order number; a counter beyond it is not from this app. */
+internal const val MAX_NUMBER = 1_000_000_000L
 
 /** Everything the tablet knows. This is what a backup contains. */
 @Serializable

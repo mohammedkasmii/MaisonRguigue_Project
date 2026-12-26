@@ -280,7 +280,8 @@ class OrderRepository(
             cafes.insertAll(snapshot.cafes)
             orders.insertAll(snapshot.orders)
             NUMBERED_TABLES.forEach { table ->
-                writeSequence(table, maxOf(issued[table] ?: 0, snapshot.sequences[table] ?: 0))
+                val here = (issued[table] ?: 0).takeIf { it <= MAX_NUMBER } ?: 0
+                writeSequence(table, maxOf(here, snapshot.sequences[table] ?: 0))
             }
         }
     }
@@ -296,13 +297,13 @@ class OrderRepository(
             }
         }
 
-    private fun writeSequence(table: String, atLeast: Long) {
+    private fun writeSequence(table: String, value: Long) {
         val db = database.openHelper.writableDatabase
         db.execSQL(
             "INSERT INTO sqlite_sequence(name, seq) SELECT ?, 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?)",
             arrayOf(table, table),
         )
-        db.execSQL("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?", arrayOf<Any>(atLeast, table))
+        db.execSQL("UPDATE sqlite_sequence SET seq = ? WHERE name = ?", arrayOf<Any>(value, table))
     }
 
     private suspend fun activeCafe(id: Long): Cafe {

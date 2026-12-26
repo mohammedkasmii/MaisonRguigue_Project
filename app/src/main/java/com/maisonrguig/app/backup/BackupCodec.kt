@@ -2,9 +2,12 @@ package com.maisonrguig.app.backup
 
 import com.maisonrguig.app.orders.DataSnapshot
 import com.maisonrguig.app.orders.UserMessageException
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -46,20 +49,21 @@ fun InputStream.readAtMost(limit: Int): ByteArray? {
  * A backup is a zip with manifest.json and donnees.json. It holds records, not a copy of the
  * database file, so a later version of the app can still read it.
  */
+@OptIn(ExperimentalSerializationApi::class)
 object BackupCodec {
     const val EXTENSION = "mrbackup"
     const val FORMAT = 1
     private const val APPLICATION = "maison-rguig-commandes"
     private const val MANIFEST = "manifest.json"
     private const val DATA = "donnees.json"
-    // Decades of orders fit in this; the tablet's memory must never be filled by a crafted file.
-    const val MAX_DATA_BYTES = 48 * 1024 * 1024
+    // About 300 000 orders. A backup is checked with the same limit when it is made.
+    const val MAX_DATA_BYTES = 128 * 1024 * 1024
     private const val MAX_MANIFEST_BYTES = 16 * 1024
 
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
     fun encode(data: DataSnapshot, createdAt: Long, appVersion: String): ByteArray {
-        val body = json.encodeToString(DataSnapshot.serializer(), data).toByteArray(Charsets.UTF_8)
+        val body = ByteArrayOutputStream().also { json.encodeToStream(DataSnapshot.serializer(), data, it) }.toByteArray()
         val manifest =
             BackupManifest(
                 application = APPLICATION,
@@ -85,7 +89,14 @@ object BackupCodec {
     }
 
     /** Refuses anything that is not a complete, coherent backup. Nothing is changed on the tablet here. */
-    fun decode(bytes: ByteArray): BackupContent {
+    fun decode(bytes: ByteArray): BackupContent =
+        try {
+            decodeChecked(bytes)
+        } catch (_: OutOfMemoryError) {
+            throw UserMessageException("Cette sauvegarde est trop volumineuse pour cette tablette.")
+        }
+
+    private fun decodeChecked(bytes: ByteArray): BackupContent {
         val parts = readParts(bytes)
         val manifestBytes = parts[MANIFEST] ?: throw UserMessageException(NOT_A_BACKUP)
         try {
@@ -96,7 +107,7 @@ object BackupCodec {
             }
             val body = parts[DATA] ?: throw UserMessageException(DAMAGED)
             if (sha256(body) != manifest.sha256) throw UserMessageException(DAMAGED)
-            val data = json.decodeFromString(DataSnapshot.serializer(), body.toString(Charsets.UTF_8))
+            val data = json.decodeFromStream(DataSnapshot.serializer(), ByteArrayInputStream(body))
             val counted =
                 manifest.clients == data.clients.size && manifest.cafes == data.cafes.size &&
                     manifest.orders == data.orders.size && manifest.lastOrderNumber == (data.sequences["commandes"] ?: 0)
