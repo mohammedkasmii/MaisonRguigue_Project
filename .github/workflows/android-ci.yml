@@ -1,8 +1,8 @@
 name: Android CI
 
+# Every pull request, so stacked milestone PRs are checked too.
 on:
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -41,3 +41,22 @@ jobs:
             echo "::error::Room schemas changed during the build. Commit the generated app/schemas/ files."
             exit 1
           fi
+
+      # Lets the author commit a new schema without a local Android SDK.
+      - name: Upload Room schemas
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: room-schemas
+          path: app/schemas/
+          if-no-files-found: ignore
+
+      - name: Upload sample Excel files, tickets, and test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: review-samples
+          path: |
+            app/build/samples/
+            app/build/reports/tests/
+          if-no-files-found: ignore
