@@ -66,7 +66,13 @@ class BackupManager(
     private val lock = Mutex()
 
     suspend fun create(): ByteArray =
-        withContext(Dispatchers.IO) { BackupCodec.encode(repository.exportAll(), clock().millis(), appVersion) }
+        withContext(Dispatchers.IO) {
+            try {
+                BackupCodec.encode(repository.exportAll(), clock().millis(), appVersion)
+            } catch (_: OutOfMemoryError) {
+                throw UserMessageException(BackupCodec.TOO_LARGE)
+            }
+        }
 
     fun suggestedName(): String = manualName(LocalDateTime.now(clock()))
 
@@ -113,7 +119,12 @@ class BackupManager(
             }
         }
 
-    suspend fun read(bytes: ByteArray): BackupContent = withContext(Dispatchers.IO) { BackupCodec.decode(bytes) }
+    suspend fun read(bytes: ByteArray): BackupContent =
+        withContext(Dispatchers.IO) {
+            BackupCodec.decode(bytes).also {
+                if (!it.data.leavesRoomForNewNumbers()) throw UserMessageException(BackupCodec.DAMAGED)
+            }
+        }
 
     /** Replaces the data after keeping a copy of it on the tablet; see [undoRestore]. */
     suspend fun restore(content: BackupContent) {
@@ -121,9 +132,8 @@ class BackupManager(
             withContext(Dispatchers.IO) {
                 if (repository.hasData()) {
                     val partial = File(safetyFile.path + ".tmp")
-                    val current = create()
-                    partial.writeBytes(current)
-                    if (!partial.readBytes().contentEquals(current)) throw UserMessageException("Impossible de garder une copie des données actuelles.")
+                    partial.writeBytes(create())
+                    BackupCodec.decode(partial.readBytes())
                     if (!partial.renameTo(safetyFile)) throw UserMessageException("Impossible de garder une copie des données actuelles.")
                 }
                 repository.replaceAll(content.data)

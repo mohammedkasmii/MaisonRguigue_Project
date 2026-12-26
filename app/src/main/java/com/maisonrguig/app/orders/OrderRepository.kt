@@ -280,7 +280,7 @@ class OrderRepository(
             cafes.insertAll(snapshot.cafes)
             orders.insertAll(snapshot.orders)
             NUMBERED_TABLES.forEach { table ->
-                val here = (issued[table] ?: 0).takeIf { it <= MAX_NUMBER } ?: 0
+                val here = (issued[table] ?: 0).takeIf { it <= MAX_RESTORED_NUMBER } ?: 0
                 writeSequence(table, maxOf(here, snapshot.sequences[table] ?: 0))
             }
         }
