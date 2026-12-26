@@ -1,0 +1,384 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "27958d6512be1dc90b7614cdab6ba072",
+    "entities": [
+      {
+        "tableName": "clients",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `nom` TEXT NOT NULL, `prenom` TEXT NOT NULL, `telephone` TEXT NOT NULL, `telephoneNormalise` TEXT NOT NULL, `recherche` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nom",
+            "columnName": "nom",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "prenom",
+            "columnName": "prenom",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "telephone",
+            "columnName": "telephone",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "telephoneNormalise",
+            "columnName": "telephoneNormalise",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recherche",
+            "columnName": "recherche",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_clients_telephoneNormalise",
+            "unique": false,
+            "columnNames": [
+              "telephoneNormalise"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_clients_telephoneNormalise` ON `${TABLE_NAME}` (`telephoneNormalise`)"
+          },
+          {
+            "name": "index_clients_recherche",
+            "unique": false,
+            "columnNames": [
+              "recherche"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_clients_recherche` ON `${TABLE_NAME}` (`recherche`)"
+          }
+        ]
+      },
+      {
+        "tableName": "cafes",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `nom` TEXT NOT NULL, `telephone` TEXT NOT NULL, `telephoneNormalise` TEXT NOT NULL, `recherche` TEXT NOT NULL, `commandeHabituelle` TEXT NOT NULL, `prixHabituelCentimes` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `actif` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nom",
+            "columnName": "nom",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "telephone",
+            "columnName": "telephone",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "telephoneNormalise",
+            "columnName": "telephoneNormalise",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recherche",
+            "columnName": "recherche",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "commandeHabituelle",
+            "columnName": "commandeHabituelle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "prixHabituelCentimes",
+            "columnName": "prixHabituelCentimes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "actif",
+            "columnName": "actif",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "commandes",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `type` TEXT NOT NULL, `nature` TEXT, `clientId` INTEGER, `cafeId` INTEGER, `nom` TEXT NOT NULL, `prenom` TEXT NOT NULL, `telephone` TEXT NOT NULL, `telephoneNormalise` TEXT NOT NULL, `recherche` TEXT NOT NULL, `contenu` TEXT NOT NULL, `prixCentimes` INTEGER NOT NULL, `dateRecuperation` TEXT NOT NULL, `statut` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `recupereeAt` INTEGER, `annuleeAt` INTEGER, `cleHabituelle` TEXT, `soumissionId` TEXT, FOREIGN KEY(`clientId`) REFERENCES `clients`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`cafeId`) REFERENCES `cafes`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "type",
+            "columnName": "type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nature",
+            "columnName": "nature",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "clientId",
+            "columnName": "clientId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "cafeId",
+            "columnName": "cafeId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "nom",
+            "columnName": "nom",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "prenom",
+            "columnName": "prenom",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "telephone",
+            "columnName": "telephone",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "telephoneNormalise",
+            "columnName": "telephoneNormalise",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recherche",
+            "columnName": "recherche",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contenu",
+            "columnName": "contenu",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "prixCentimes",
+            "columnName": "prixCentimes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateRecuperation",
+            "columnName": "dateRecuperation",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "statut",
+            "columnName": "statut",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recupereeAt",
+            "columnName": "recupereeAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "annuleeAt",
+            "columnName": "annuleeAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "cleHabituelle",
+            "columnName": "cleHabituelle",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "soumissionId",
+            "columnName": "soumissionId",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_commandes_clientId",
+            "unique": false,
+            "columnNames": [
+              "clientId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_commandes_clientId` ON `${TABLE_NAME}` (`clientId`)"
+          },
+          {
+            "name": "index_commandes_cafeId_dateRecuperation",
+            "unique": false,
+            "columnNames": [
+              "cafeId",
+              "dateRecuperation"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_commandes_cafeId_dateRecuperation` ON `${TABLE_NAME}` (`cafeId`, `dateRecuperation`)"
+          },
+          {
+            "name": "index_commandes_dateRecuperation",
+            "unique": false,
+            "columnNames": [
+              "dateRecuperation"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_commandes_dateRecuperation` ON `${TABLE_NAME}` (`dateRecuperation`)"
+          },
+          {
+            "name": "index_commandes_statut_dateRecuperation",
+            "unique": false,
+            "columnNames": [
+              "statut",
+              "dateRecuperation"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_commandes_statut_dateRecuperation` ON `${TABLE_NAME}` (`statut`, `dateRecuperation`)"
+          },
+          {
+            "name": "index_commandes_cleHabituelle",
+            "unique": true,
+            "columnNames": [
+              "cleHabituelle"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_commandes_cleHabituelle` ON `${TABLE_NAME}` (`cleHabituelle`)"
+          },
+          {
+            "name": "index_commandes_soumissionId",
+            "unique": true,
+            "columnNames": [
+              "soumissionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_commandes_soumissionId` ON `${TABLE_NAME}` (`soumissionId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "clients",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "clientId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "cafes",
+            "onDelete": "RESTRICT",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "cafeId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`cle` TEXT NOT NULL, `valeur` INTEGER NOT NULL, PRIMARY KEY(`cle`))",
+        "fields": [
+          {
+            "fieldPath": "cle",
+            "columnName": "cle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "valeur",
+            "columnName": "valeur",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "cle"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '27958d6512be1dc90b7614cdab6ba072')"
+    ]
+  }
+}
