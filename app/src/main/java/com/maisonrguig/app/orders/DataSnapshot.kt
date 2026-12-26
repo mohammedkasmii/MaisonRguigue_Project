@@ -4,7 +4,10 @@ import kotlinx.serialization.Serializable
 import java.time.LocalDate
 
 /** Far above any real order number; a counter beyond it is not from this app. */
-internal const val MAX_NUMBER = 1_000_000_000L
+private const val MAX_NUMBER = 1_000_000_000L
+
+/** Lower than [MAX_NUMBER], so the tablet can still add orders and back them up after a restore. */
+internal const val MAX_RESTORED_NUMBER = MAX_NUMBER / 2
 
 /** Everything the tablet knows. This is what a backup contains. */
 @Serializable
@@ -34,6 +37,9 @@ data class DataSnapshot(
             sequenceCovers("cafes", cafeIds) &&
             sequenceCovers("commandes", orders.map { it.id })
     }
+
+    /** Checked before a file replaces the data. */
+    fun leavesRoomForNewNumbers(): Boolean = sequences.values.all { it <= MAX_RESTORED_NUMBER }
 
     /** A wrong counter would give a number twice, or leave no numbers at all. */
     private fun sequenceCovers(table: String, ids: Collection<Long>): Boolean =

@@ -64,6 +64,7 @@ object BackupCodec {
 
     fun encode(data: DataSnapshot, createdAt: Long, appVersion: String): ByteArray {
         val body = ByteArrayOutputStream().also { json.encodeToStream(DataSnapshot.serializer(), data, it) }.toByteArray()
+        if (body.size > MAX_DATA_BYTES) throw UserMessageException(TOO_LARGE)
         val manifest =
             BackupManifest(
                 application = APPLICATION,
@@ -93,7 +94,7 @@ object BackupCodec {
         try {
             decodeChecked(bytes)
         } catch (_: OutOfMemoryError) {
-            throw UserMessageException("Cette sauvegarde est trop volumineuse pour cette tablette.")
+            throw UserMessageException(TOO_LARGE)
         }
 
     private fun decodeChecked(bytes: ByteArray): BackupContent {
@@ -144,6 +145,7 @@ object BackupCodec {
     fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
+    const val TOO_LARGE = "La sauvegarde est trop volumineuse pour cette tablette."
     const val NOT_A_BACKUP = "Ce fichier n’est pas une sauvegarde Maison Rguig."
     const val DAMAGED = "Cette sauvegarde est incomplète ou endommagée. Vos données actuelles n’ont pas été modifiées."
 }

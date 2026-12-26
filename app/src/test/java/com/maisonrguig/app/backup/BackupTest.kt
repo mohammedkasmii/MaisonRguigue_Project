@@ -155,6 +155,23 @@ class BackupTest {
     }
 
     @Test
+    fun theHighestRestorableCounterStillAllowsNewBackups() = runBlocking {
+        val tablet = Tablet("ceiling")
+        fill(tablet.repository)
+        val data = tablet.repository.exportAll()
+        fun file(counter: Long) = BackupCodec.encode(data.copy(sequences = data.sequences + ("commandes" to counter)), 0, "test")
+        assertRefused(BackupCodec.DAMAGED) { tablet.backups.read(file(500_000_001)) }
+        tablet.backups.restore(tablet.backups.read(file(500_000_000)))
+        val next = tablet.repository.createIndividual(ContactInput("Tazi", "Inès", "0600000002"), draft(), null, "z")
+        assertEquals(500_000_001L, next.id)
+        tablet.backups.useFolder("content://dossier")
+        assertTrue(tablet.backups.backUpAutomatically(force = true))
+        // Undoing also forgets the absurd counter, so good backups stay restorable.
+        tablet.backups.undoRestore()
+        assertEquals(4L, tablet.repository.exportAll().sequences["commandes"])
+    }
+
+    @Test
     fun aRestoreCanBeUndone() = runBlocking {
         val source = Tablet("source")
         fill(source.repository)
