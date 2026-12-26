@@ -1,32 +1,49 @@
 package com.maisonrguig.app
 
 import android.app.Application
-import com.maisonrguig.app.data.LocalRecordStore
-import com.maisonrguig.app.data.PreferencesUnlockAttemptStore
-import com.maisonrguig.app.data.StaffSession
-import com.maisonrguig.app.data.local.AppDatabase
-import com.maisonrguig.app.sync.PreferencesSessionManager
-import com.maisonrguig.app.sync.RemoteApi
-import com.maisonrguig.app.sync.SupabaseRemoteApi
-import com.maisonrguig.app.sync.SyncEngine
-import com.maisonrguig.app.sync.WorkManagerSyncScheduler
+import android.content.Context
+import android.net.Uri
+import com.maisonrguig.app.backup.BackupManager
+import com.maisonrguig.app.backup.BackupStatusStore
+import com.maisonrguig.app.backup.DocumentTreeFolder
+import com.maisonrguig.app.exports.Exports
+import com.maisonrguig.app.orders.MaisonDatabase
+import com.maisonrguig.app.orders.OrderRepository
+import com.maisonrguig.app.tickets.BluetoothPrinters
+import com.maisonrguig.app.tickets.PrintCenter
+import com.maisonrguig.app.tickets.PrinterSettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import java.io.File
+import java.time.Clock
 
-/** Manual dependency wiring; small enough that a DI framework is not needed yet. */
 class MaisonRguigApplication : Application() {
-    val database: AppDatabase by lazy { AppDatabase.open(this) }
+    val services: AppServices by lazy { AppServices(this, MaisonDatabase.open(this)) }
+}
 
-    val localRecordStore: LocalRecordStore by lazy { LocalRecordStore(database) }
-
-    val staffSession: StaffSession by lazy { StaffSession(database.directoryDao(), PreferencesUnlockAttemptStore(this)) }
-
-    /** Null when this build has no backend address (see README "Connect the app to a backend"). */
-    val remoteApi: RemoteApi? by lazy {
-        val url = BuildConfig.SUPABASE_URL
-        val key = BuildConfig.SUPABASE_KEY
-        if (url.isBlank() || key.isBlank()) null else SupabaseRemoteApi(url, key, PreferencesSessionManager(this))
-    }
-
-    val syncEngine: SyncEngine by lazy { SyncEngine(database, localRecordStore, remoteApi) }
-
-    val syncScheduler: WorkManagerSyncScheduler by lazy { WorkManagerSyncScheduler(this) }
+/** Everything the screens need. All of it works on the tablet alone. */
+class AppServices(
+    context: Context,
+    database: MaisonDatabase,
+    val clock: () -> Clock = { Clock.systemDefaultZone() },
+) {
+    /** Outlives a screen: printing and automatic backups finish even after the app is left. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val repository = OrderRepository(database, clock)
+    val printerSettings = PrinterSettingsStore(context)
+    val bluetooth = BluetoothPrinters(context)
+    val prints =
+        PrintCenter(scope, Dispatchers.IO.limitedParallelism(1), printerSettings.settings, bluetooth)
+    val exports = Exports(repository) { clock().zone }
+    val documents = Documents(context.contentResolver)
+    val backups =
+        BackupManager(
+            repository = repository,
+            store = BackupStatusStore(context),
+            safetyFile = File(context.filesDir, "avant-restauration.mrbackup"),
+            appVersion = BuildConfig.VERSION_NAME,
+            folder = { DocumentTreeFolder(context, Uri.parse(it)) },
+            clock = clock,
+        )
 }
